@@ -3,23 +3,31 @@
 Filtra um log .msl deixando só os momentos utilizáveis pra acerto de tabela VE,
 e gera um .msl novo com esses momentos (mais uma coluna de peso).
 
-A ideia não é cortar binário e sim dar um PESO de 0 a 1 por amostra: o que
-estraga uma leitura não é estar variando agora, é ter variado há pouco e a
-sonda ainda não ter alcançado. Amostra em regime perfeito pesa 1, amostra
-logo depois de um transitório pesa 0 e vai subindo conforme assenta.
+Duas camadas:
 
-Também imprime três coisas úteis:
-  - quanto sobra por limiar (pra achar o ponto de não deixar lixo nem perder
-    célula pouco visitada);
-  - cobertura por célula usando os bins REAIS da tune;
-  - conselho de bins pelo que o log mostra + resolução real do sensor MAP.
+1. Corte duro só no que estraga a leitura de vez: corte de combustível, AE/
+   enleanment, motor frio, e o TPS mexendo (com uma janela curta antes e
+   depois). O resto é PESO de 0 a 1 por amostra — rpmdot, variação do MAP e
+   tempo desde o último transitório só classificam, não eliminam.
+
+2. Limite de volume por célula (a lógica do mapa de "hits" do autotune do
+   TunerStudio): célula muito passada fica só com as melhores amostras, até
+   --max-por-celula segundos; célula pouco passada fica com o que tiver, mesmo
+   de peso baixo — acertar com amostra ruim é melhor que não acertar.
+
+Também imprime: quanto sobra por limiar, mapa de amostras por célula usando
+os bins REAIS da tune, conselho de bins e o teste subida x descida.
 
 Uso:
     python3 ve_filter.py log.msl [log2.msl ...] [--tune CurrentTune.msq]
-                        [--min-peso 0.3] [--saida pasta/]
+                        [--min-peso 0.05] [--max-por-celula 5] [--saida pasta/]
+
+Sem --tune, procura o .mlg de mesmo nome em ~/docs/tuner/*/DataLogs e usa a
+CurrentTune.msq daquele projeto; não achando, cai na tune do Omega 3.6.
 """
 
 import argparse
+import glob
 import math
 import os
 import re
@@ -30,12 +38,17 @@ from collections import Counter, defaultdict
 # Todos ajustáveis por linha de comando; estes são os padrões de partida.
 CLT_MIN = 70.0              # motor frio tem correção de aquecimento ativa
 LAMBDA_VALIDO = (0.6, 1.6)  # fora disso é sonda saturada/corte, não mistura real
-SETTLE_APOS_TRANSITORIO = 1.5   # s de descarte total depois de corte/AE/etc
-SETTLE_RAMPA = 1.5              # s adicionais subindo o peso de 0 a 1
+SETTLE_APOS_TRANSITORIO = 1.0   # s de descarte total depois de corte/AE/TPS
+SETTLE_RAMPA = 2.0              # s adicionais subindo o peso de PESO_SETTLE_MIN a 1
+PESO_SETTLE_MIN = 0.2           # peso logo que acaba o descarte total
+PRE_TRANSITORIO = 0.5       # s de descarte ANTES de mexer no TPS/corte (incerteza do atraso da sonda)
 TPS_MOVIMENTO = 1.0         # %/s acima disso conta como "mexeu no acelerador"
-RPMDOT_ESCALA = 150.0       # rpm/s onde o peso cai a ~37%
+TPS_JANELA_S = 0.5          # e também: TPS mudou mais que TPS_DELTA nessa janela
+TPS_DELTA = 1.0             # % — o TPS DOT do TS vem quantizado em 15 %/s e não pega pedal lento
+RPMDOT_ESCALA = 150.0       # rpm/s onde o peso cai à metade
 MAP_JANELA_S = 1.0          # janela pra medir estabilidade do MAP
-MAP_ESTAVEL = 2.0           # kPa de variação na janela onde o peso cai a ~37%
+MAP_ESTAVEL = 2.0           # kPa de variação na janela onde o peso cai à metade
+QUEBRA_S = 1.0              # buraco no Time maior que isso (ou Time voltando) = log emendado
 
 # Atraso da sonda: não é constante, escala com o inverso do fluxo de escape.
 # Ancorado em 0,8 s a 1800 rpm / 45 kPa (valor que o ve_map_optimizer estimou
@@ -48,6 +61,9 @@ DELAY_MIN_S, DELAY_MAX_S = 0.25, 2.0
 # SpeeduinoManager.java). Só existem nos logs gerados depois desse decode.
 BIT_RUNNING, BIT_CRANK, BIT_ASE, BIT_WARMUP = 0, 1, 2, 3
 BIT_AE_TPS, BIT_DECEL_TPS, BIT_AE_MAP, BIT_DECEL_MAP = 4, 5, 6, 7
+
+PASTA_TUNER = '/var/rcaldas/docs/tuner'
+TUNE_PADRAO = os.path.join(PASTA_TUNER, 'Omega_3.6_0.3/CurrentTune.msq')
 
 
 # ------------------------------------------------------------------- leitura
@@ -69,9 +85,10 @@ def ler_msl(caminho):
 
 def num(v, padrao=None):
     try:
-        return float(v)
+        x = float(v)
     except (TypeError, ValueError):
         return padrao
+    return x if math.isfinite(x) else padrao
 
 
 def pega_alias(r, *nomes):
@@ -82,6 +99,19 @@ def pega_alias(r, *nomes):
         v = r.get(n)
         if v is not None:
             return v
+    return None
+
+
+def achar_tune(caminho_log):
+    """O TunerStudio grava o .mlg em <projeto>/DataLogs; se o .msl convertido
+    tem o mesmo nome de um deles, a tune certa é a daquele projeto. Evita
+    analisar log de um carro com os bins de outro."""
+    base = os.path.splitext(os.path.basename(caminho_log))[0]
+    base = re.sub(r'_filtrado$', '', base)
+    for mlg in glob.glob(os.path.join(PASTA_TUNER, '*', 'DataLogs', base + '.mlg')):
+        msq = os.path.join(os.path.dirname(os.path.dirname(mlg)), 'CurrentTune.msq')
+        if os.path.exists(msq):
+            return msq
     return None
 
 
@@ -121,7 +151,13 @@ def ler_resolucao_map(caminho_msq):
 # ---------------------------------------------------------------- derivados
 def preparar(dados):
     """Anota cada amostra com o que o filtro precisa: flags, estabilidade,
-    tempo desde o último transitório e lambda já casado com o atraso."""
+    tempo desde/até o transitório mais próximo e lambda já casado com o
+    atraso da sonda."""
+    # Time inválido (NaN aparece na 1a linha de log convertido pelo TS) não
+    # dá pra posicionar no tempo — fora. Sem isso a janela do MAP travava no
+    # índice 0 e media o log inteiro (peso ~0 em tudo).
+    dados = [r for r in dados if num(r.get('Time')) is not None]
+
     # 'Engine'/'Gammae'/'rpm/s'/'TPS DOT' são os nomes do log padrão do
     # TunerStudio; 'Engine Status'/'GammaE'/'RPMdot'/'TPSdot' são a grafia
     # antiga do nosso MslLogger (logs gravados antes da troca pro nome
@@ -129,8 +165,18 @@ def preparar(dados):
     tem_flags = ('Engine' in dados[0] or 'Engine Status' in dados[0]) if dados else False
     tem_alvo = 'Lambda Target' in dados[0] if dados else False
 
+    seg = 0
+    t_ant = None
     for i, r in enumerate(dados):
-        r['_t'] = num(r.get('Time'), 0.0)
+        r['_t'] = num(r.get('Time'))
+        # Time voltando ou com buraco = trechos emendados (o TS às vezes
+        # começa em 0 e pula pra negativo; pausa de gravação deixa buraco).
+        # Cada trecho é independente: janela, assentamento e lambda casado
+        # não atravessam a emenda.
+        if t_ant is not None and (r['_t'] < t_ant or r['_t'] - t_ant > QUEBRA_S):
+            seg += 1
+        t_ant = r['_t']
+        r['_seg'] = seg
         r['_rpm'] = num(r.get('RPM'))
         r['_map'] = num(r.get('MAP'))
         r['_tps'] = num(r.get('TPS'))
@@ -183,21 +229,48 @@ def preparar(dados):
 
         r['_transitorio'] = motivos
 
-    # --- tempo desde o último transitório e desde o último movimento de TPS
-    ult_trans = -1e9
-    ult_tps = -1e9
+    # --- TPS mexendo: pelo TPS DOT ou pela própria coluna TPS numa janela
+    #     curta (o TPS DOT do log padrão do TS é quantizado em 15 %/s — num
+    #     log real 7-9% das amostras aprovadas tinham TPS variando >2% em 1 s
+    #     com TPS DOT zerado)
+    j = 0
+    for i, r in enumerate(dados):
+        while dados[j]['_seg'] != r['_seg'] or dados[j]['_t'] < r['_t'] - TPS_JANELA_S:
+            j += 1
+        jan = [x['_tps'] for x in dados[j:i + 1] if x['_tps'] is not None]
+        delta = (max(jan) - min(jan)) if jan else 0.0
+        r['_tps_mexe'] = abs(r['_tpsdot']) > TPS_MOVIMENTO or delta > TPS_DELTA
+
+    # --- tempo desde o último transitório/movimento de TPS (o começo de um
+    #     trecho conta como transitório: não se sabe o que veio antes)
+    ult_trans = ult_tps = -1e9
+    seg_ant = None
     for r in dados:
+        if r['_seg'] != seg_ant:
+            ult_trans, seg_ant = r['_t'], r['_seg']
         if r['_transitorio']:
             ult_trans = r['_t']
-        if abs(r['_tpsdot']) > TPS_MOVIMENTO:
+        if r['_tps_mexe']:
             ult_tps = r['_t']
         r['_desde_trans'] = r['_t'] - ult_trans
         r['_desde_tps'] = r['_t'] - ult_tps
 
+    # --- e o tempo ATÉ o próximo: com o atraso da sonda estimado (não
+    #     medido), amostra colada antes do TPS mexer pode casar com lambda já
+    #     do transitório
+    prox = 1e9
+    seg_ant = None
+    for r in reversed(dados):
+        if r['_seg'] != seg_ant:
+            prox, seg_ant = 1e9, r['_seg']
+        if r['_transitorio'] or r['_tps_mexe']:
+            prox = r['_t']
+        r['_ate_trans'] = prox - r['_t']
+
     # --- estabilidade do MAP numa janela, e tendência (subindo/descendo)
     j = 0
     for i, r in enumerate(dados):
-        while dados[j]['_t'] < r['_t'] - MAP_JANELA_S:
+        while dados[j]['_seg'] != r['_seg'] or dados[j]['_t'] < r['_t'] - MAP_JANELA_S:
             j += 1
         jan = [x['_map'] for x in dados[j:i + 1] if x['_map'] is not None]
         if len(jan) >= 2:
@@ -208,7 +281,6 @@ def preparar(dados):
 
     # --- lambda casado com o atraso da sonda (lambda de agora reflete o que
     #     queimou antes; então a condição de AGORA casa com lambda do FUTURO)
-    tempos = [r['_t'] for r in dados]
     k = 0
     for i, r in enumerate(dados):
         fluxo = (r['_rpm'] or 0) * (r['_map'] or 0)
@@ -216,11 +288,14 @@ def preparar(dados):
         atraso = min(max(atraso, DELAY_MIN_S), DELAY_MAX_S)
         r['_atraso'] = atraso
         alvo_t = r['_t'] + atraso
-        while k < len(tempos) - 1 and tempos[k] < alvo_t:
+        k = max(k, i)
+        while k < len(dados) - 1 and dados[k]['_seg'] == r['_seg'] and dados[k]['_t'] < alvo_t:
             k += 1
-        kk = max(0, min(k, len(dados) - 1))
-        r['_lam_casado'] = dados[kk]['_lam']
-        r['_idx_lam'] = kk
+        if dados[k]['_seg'] != r['_seg'] or dados[k]['_t'] < alvo_t:
+            r['_lam_casado'] = None   # o lambda dessa queima caiu fora do trecho
+        else:
+            r['_lam_casado'] = dados[k]['_lam']
+        r['_idx_lam'] = k
 
     return dados
 
@@ -241,16 +316,22 @@ def avaliar(r):
         return 0.0, 'assentando pós-transitório'
     if r['_desde_tps'] < SETTLE_APOS_TRANSITORIO:
         return 0.0, 'assentando pós-TPS'
+    if r['_ate_trans'] < PRE_TRANSITORIO:
+        return 0.0, 'colado antes de TPS/transitório'
 
-    # peso contínuo: quanto mais parado e mais tempo assentado, maior
-    w_rpm = math.exp(-(abs(r['_rpmdot']) / RPMDOT_ESCALA) ** 2)
-    w_map = math.exp(-(r['_map_var'] / MAP_ESTAVEL) ** 2)
+    # peso contínuo: quanto mais parado e mais tempo assentado, maior. Forma
+    # 1/(1+x²) e não gaussiana: cai à metade na escala mas tem cauda longa —
+    # rpmdot alto classifica a amostra como pior, não some com ela (quem
+    # elimina excesso agora é o limite por célula, escolhendo as melhores).
+    w_rpm = 1.0 / (1.0 + (r['_rpmdot'] / RPMDOT_ESCALA) ** 2)
+    w_map = 1.0 / (1.0 + (r['_map_var'] / MAP_ESTAVEL) ** 2)
     folga = min(r['_desde_trans'], r['_desde_tps']) - SETTLE_APOS_TRANSITORIO
-    w_set = min(1.0, folga / SETTLE_RAMPA) if SETTLE_RAMPA > 0 else 1.0
+    rampa = min(1.0, folga / SETTLE_RAMPA) if SETTLE_RAMPA > 0 else 1.0
+    w_set = PESO_SETTLE_MIN + (1.0 - PESO_SETTLE_MIN) * rampa
     return w_rpm * w_map * w_set, None
 
 
-# ------------------------------------------------------------------ relatórios
+# ---------------------------------------------------------------- células
 def bin_de(v, bins):
     """Índice do bin (com clamp nas pontas), estilo tabela do TunerStudio."""
     if v is None or not bins:
@@ -263,37 +344,106 @@ def bin_de(v, bins):
     return len(bins) - 1
 
 
+def vertice_de(v, bins):
+    """Índice do ponto da tabela mais próximo (com clamp nas pontas). É o
+    ponto que mais pesa na interpolação naquela posição, e é onde o autotune
+    do TS conta o 'hit' — 2450 rpm é a coluna 2400, não a 2000."""
+    if v is None or not bins:
+        return None
+    return min(range(len(bins)), key=lambda i: abs(bins[i] - v))
+
+
+def grade_padrao(dados):
+    """Sem tune: grade genérica só pra o limite por célula ter onde contar."""
+    return [float(m) for m in range(10, 260, 6)], [float(r) for r in range(400, 9000, 400)]
+
+
+def limitar_por_celula(dados, load_bins, rpm_bins, limiar, max_s):
+    """Marca r['_aceito']. Célula com mais de max_s segundos de amostra fica
+    só com as melhores; o resto fica com tudo que passou do limiar.
+
+    'Melhores' com desconto por passagem: prioridade = peso × 0,5 a cada
+    segundo já usado daquela mesma passagem pela célula. Dez passagens de
+    0,5 s valem mais que um cruzeiro longo de 5 s, que é uma condição só
+    (mesmo IAT, mesma ladeira) — mas o desconto é suave o bastante pra o
+    2o segundo de uma passagem boa ainda ganhar do melhor de uma ruim."""
+    cand = [r for r in dados if r['_peso'] > 0 and r['_peso'] >= limiar]
+    for r in dados:
+        r['_aceito'] = False
+        r['_cel'] = None
+    if not cand:
+        return {}, 0
+    dts = sorted(b['_t'] - a['_t'] for a, b in zip(dados, dados[1:])
+                 if a['_seg'] == b['_seg'] and b['_t'] > a['_t'])
+    dt = dts[len(dts) // 2] if dts else 0.1
+    max_n = int(round(max_s / dt)) if max_s and max_s > 0 else None
+
+    # passagens: sequência contínua na mesma célula (buraco > 0,5 s quebra)
+    passagens = defaultdict(list)
+    ult = {}
+    n_pass = 0
+    for r in cand:
+        cel = (vertice_de(r['_rpm'], rpm_bins), vertice_de(r['_map'], load_bins))
+        r['_cel'] = cel
+        a = ult.get(cel)
+        if a is None or a[0] != r['_seg'] or r['_t'] - a[1] > 0.5:
+            n_pass += 1
+            ult[cel] = (r['_seg'], r['_t'], n_pass)
+        else:
+            ult[cel] = (r['_seg'], r['_t'], a[2])
+        passagens[(cel, ult[cel][2])].append(r)
+
+    por_cel = defaultdict(list)
+    for (cel, _), rs in passagens.items():
+        rs.sort(key=lambda x: -x['_peso'])
+        for pos, r in enumerate(rs):
+            por_cel[cel].append((r['_peso'] * 0.5 ** (pos * dt), r))
+
+    info = {}
+    for cel, itens in por_cel.items():
+        itens.sort(key=lambda x: -x[0])
+        manter = itens if max_n is None else itens[:max_n]
+        for _, r in manter:
+            r['_aceito'] = True
+        info[cel] = (len(itens), len(manter))
+    return info, dt
+
+
+# ------------------------------------------------------------------ relatórios
 def relatorio_limiar(dados):
-    print('\n--- quanto sobra por limiar de peso ---')
+    print('\n--- quanto sobra por limiar de peso (antes do limite por célula) ---')
     pesos = [r['_peso'] for r in dados if r['_peso'] > 0]
     total = len(dados)
-    for lim in [0.0, 0.1, 0.3, 0.5, 0.7, 0.9]:
+    for lim in [0.0, 0.05, 0.1, 0.3, 0.5, 0.7, 0.9]:
         n = sum(1 for p in pesos if p >= lim)
-        print(f'   peso >= {lim:.1f}: {n:6d} amostras ({100*n/total:5.1f}% do log)')
+        print(f'   peso >= {lim:.2f}: {n:6d} amostras ({100*n/total:5.1f}% do log)')
 
 
-def relatorio_celulas(dados, load_bins, rpm_bins, limiar):
-    if not load_bins or not rpm_bins:
-        print('\n(sem .msq: pulando cobertura por célula)')
+def relatorio_celulas(info, load_bins, rpm_bins, dt, max_s):
+    """Mapa de amostras mantidas por ponto da tabela (o 'hit count' do
+    autotune do TS, em texto). Linha = carga (maior em cima), coluna = rpm."""
+    print(f'\n--- amostras mantidas por ponto da tabela (limite {max_s:g} s '
+          f'≈ {int(round(max_s/dt)) if max_s else "sem"} amostras) ---')
+    if not info:
+        print('   nenhuma')
         return
-    print(f'\n--- cobertura por célula da tabela real (peso >= {limiar}) ---')
-    cel = defaultdict(lambda: [0, 0.0])
-    for r in dados:
-        if r['_peso'] < limiar:
-            continue
-        ir = bin_de(r['_rpm'], rpm_bins)
-        il = bin_de(r['_map'], load_bins)
-        if ir is None or il is None:
-            continue
-        cel[(ir, il)][0] += 1
-        cel[(ir, il)][1] += r['_peso']
-    print(f'   células com ao menos 1 amostra: {len(cel)} de {len(rpm_bins)*len(load_bins)}')
-    fortes = sorted(cel.items(), key=lambda kv: -kv[1][1])[:15]
-    print('   15 células mais amostradas (rpm / kPa : n, peso somado):')
-    for (ir, il), (n, w) in fortes:
-        print(f'      {rpm_bins[ir]:5.0f} / {load_bins[il]:5.0f} : {n:5d}, {w:7.1f}')
-    fracas = [(k, v) for k, v in cel.items() if v[1] < 5]
-    print(f'   células com peso somado < 5 (pouco confiáveis): {len(fracas)}')
+    capadas = sum(1 for n, m in info.values() if m < n)
+    antes = sum(n for n, _ in info.values())
+    depois = sum(m for _, m in info.values())
+    print(f'   pontos com amostra: {len(info)} de {len(rpm_bins)*len(load_bins)}'
+          f' | {capadas} no limite | {antes} -> {depois} amostras')
+    cols = sorted({c[0] for c in info})
+    cols = list(range(min(cols), max(cols) + 1))
+    print('   kPa\\rpm ' + ''.join(f'{rpm_bins[c]:>6.0f}' for c in cols))
+    for il in sorted({c[1] for c in info}, reverse=True):
+        cel = []
+        for ir in cols:
+            v = info.get((ir, il))
+            cel.append(f'{v[1]:>5d}{"*" if v[1] < v[0] else " "}' if v else '     .')
+        print(f'   {load_bins[il]:>6.0f}  ' + ''.join(cel))
+    print('   (* = célula no limite, ficaram só as melhores)')
+    fracas = sum(1 for _, m in info.values() if m * dt < 0.5)
+    print(f'   pontos com menos de 0,5 s de amostra (acerto pouco confiável): {fracas}')
 
 
 def relatorio_bins(dados, load_bins, res_map=None):
@@ -328,13 +478,13 @@ def relatorio_bins(dados, load_bins, res_map=None):
     print(f'   bins por uso igual ({n_bins} faixas): {sug}')
 
 
-def teste_subida_descida(dados, load_bins, rpm_bins, limiar):
+def teste_subida_descida(dados, load_bins, rpm_bins):
     """Mesma célula, carga subindo x descendo: a mistura difere?"""
-    print(f'\n--- subida x descida na MESMA célula (peso >= {limiar}) ---')
+    print('\n--- subida x descida na MESMA célula (amostras mantidas) ---')
     grupos = defaultdict(lambda: {'sobe': [], 'desce': [], 'plano': []})
     usaveis = 0
     for r in dados:
-        if r['_peso'] < limiar or r['_alvo'] in (None, 0) or r['_lam_casado'] is None:
+        if not r['_aceito'] or r['_alvo'] in (None, 0) or r['_lam_casado'] is None:
             continue
         ir = bin_de(r['_rpm'], rpm_bins) if rpm_bins else int((r['_rpm'] or 0) // 500)
         il = bin_de(r['_map'], load_bins) if load_bins else int((r['_map'] or 0) // 10)
@@ -367,8 +517,8 @@ def teste_subida_descida(dados, load_bins, rpm_bins, limiar):
 
 
 # -------------------------------------------------------------------- saída
-def escrever_msl(caminho, cab, nomes, unid, dados, limiar):
-    aceitos = [r for r in dados if r['_peso'] >= limiar]
+def escrever_msl(caminho, cab, nomes, unid, dados):
+    aceitos = [r for r in dados if r['_aceito']]
     with open(caminho, 'w', encoding='utf-8') as f:
         for l in cab:
             f.write(l + '\n')
@@ -382,26 +532,40 @@ def escrever_msl(caminho, cab, nomes, unid, dados, limiar):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('logs', nargs='+')
-    ap.add_argument('--tune', default='/var/rcaldas/docs/tuner/Omega_3.6_0.3/CurrentTune.msq')
-    ap.add_argument('--min-peso', type=float, default=0.3)
+    ap.add_argument('--tune', default=None,
+                    help='padrão: a do projeto TS que tem o .mlg de mesmo nome; senão Omega 3.6')
+    ap.add_argument('--min-peso', type=float, default=0.05,
+                    help='piso de peso (só tira o lixo; quem enxuga célula cheia é --max-por-celula)')
+    ap.add_argument('--max-por-celula', type=float, default=5.0,
+                    help='segundos de amostra por ponto da tabela; 0 = sem limite')
     ap.add_argument('--saida', default='.')
     args = ap.parse_args()
-
-    load_bins, rpm_bins = ler_bins_tune(args.tune)
-    res_map = ler_resolucao_map(args.tune)
-    if load_bins:
-        print(f'bins de carga da tune: {[int(b) for b in load_bins]}')
 
     for caminho in args.logs:
         print('\n' + '=' * 72)
         print(f'LOG: {caminho}')
+        tune = args.tune or achar_tune(caminho) or TUNE_PADRAO
+        load_bins, rpm_bins = ler_bins_tune(tune)
+        res_map = ler_resolucao_map(tune)
+        if load_bins and rpm_bins:
+            print(f'  tune: {tune}')
+            print(f'  bins de carga: {[int(b) for b in load_bins]}')
+            print(f'  bins de rpm:   {[int(b) for b in rpm_bins]}')
+            bins_cel = (load_bins, rpm_bins)
+        else:
+            print(f'  (tune {tune} sem bins: limite por célula numa grade genérica)')
+            bins_cel = grade_padrao(None)
+
         cab, nomes, unid, dados = ler_msl(caminho)
         if not dados:
             print('  vazio'); continue
         tem_flags = 'Engine' in dados[0] or 'Engine Status' in dados[0]
-        print(f'  {len(dados)} amostras | flags da ECU: {"sim" if tem_flags else "não (log antigo, usando GammaE)"}')
-
+        n_bruto = len(dados)
         dados = preparar(dados)
+        n_seg = len({r['_seg'] for r in dados})
+        print(f'  {n_bruto} amostras ({n_bruto - len(dados)} sem Time válido, {n_seg} trecho(s))'
+              f' | flags da ECU: {"sim" if tem_flags else "não (log antigo, usando GammaE)"}')
+
         motivos = Counter()
         for r in dados:
             r['_peso'], mot = avaliar(r)
@@ -413,14 +577,17 @@ def main():
             print(f'   {n:6d}  {m}')
 
         relatorio_limiar(dados)
-        relatorio_celulas(dados, load_bins, rpm_bins, args.min_peso)
+        info, dt = limitar_por_celula(dados, bins_cel[0], bins_cel[1],
+                                      args.min_peso, args.max_por_celula)
+        relatorio_celulas(info, bins_cel[0], bins_cel[1], dt, args.max_por_celula)
         relatorio_bins(dados, load_bins, res_map)
-        teste_subida_descida(dados, load_bins, rpm_bins, args.min_peso)
+        teste_subida_descida(dados, load_bins, rpm_bins)
 
         base = os.path.basename(caminho).replace('.msl', '')
         saida = os.path.join(args.saida, f'{base}_filtrado.msl')
-        n = escrever_msl(saida, cab, nomes, unid, dados, args.min_peso)
-        print(f'\n>> gerado: {saida}  ({n} amostras com peso >= {args.min_peso})')
+        n = escrever_msl(saida, cab, nomes, unid, dados)
+        print(f'\n>> gerado: {saida}  ({n} amostras, peso >= {args.min_peso}, '
+              f'até {args.max_por_celula:g} s por célula)')
 
 
 if __name__ == '__main__':

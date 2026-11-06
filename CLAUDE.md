@@ -238,21 +238,51 @@ cada coluna renomeada — ver seção de Logs acima).
   `Gwarm != 100%` é o sinal direto (o próprio fator aplicado), por isso tem
   prioridade quando a coluna existe; sem ela (log antigo do nosso app, que
   não loga `Gwarm`), cai pro bit de novo, sem mudança de comportamento.
-- Janela de assentamento depois de qualquer um desses (1,5s + rampa de 1,5s) —
-  sem isso sobra "eco" do transitório mesmo com a flag já desarmada.
+- **TPS mexendo** também é descarte duro, detectado pelo `TPS DOT` **e** pela
+  própria coluna TPS (variou >1% em 0,5s): o `TPS DOT` do log padrão do TS vem
+  quantizado em 15 %/s e deixava passar pedal lento — 7-9% das amostras
+  aprovadas tinham TPS variando >2% em 1s com `TPS DOT` zerado.
+- Janela de assentamento depois de qualquer um desses (1,0s de corte + rampa
+  de 2,0s com o peso subindo de 0,2 a 1) — sem isso sobra "eco" do
+  transitório mesmo com a flag já desarmada. E **0,5s de corte antes** também:
+  o atraso da sonda é estimado, não medido, e a amostra colada antes do TPS
+  mexer pode casar com lambda já do transitório.
 - Atraso da sonda **variável**, não fixo: escala com o inverso do fluxo
   (rotação × MAP), ancorado em 0,8s a 1800rpm/45kPa (valor que
   `ve_map_optimizer.py` já estimava fixo pelo DFCO).
-- Peso cai com |RPMdot| e com variação do MAP numa janela de 1s.
-- Roda com `--tune CurrentTune.msq` pra cobertura por célula nos bins reais e
-  aviso de bins finos demais (lê a resolução do sensor MAP da própria tune —
-  `mapMin`/`mapMax` da calibração, não hardcoded, funciona pra qualquer
-  sensor/carro); sem `--tune`, ainda sai distribuição e sugestão de bins.
-- Gera um `.msl` novo só com as amostras aprovadas + coluna `FilterWeight`,
-  pra abrir no MegaLogViewer.
-- **Limiar padrão: peso ≥ 0,3.** Achado medindo dispersão do erro de lambda
-  dentro de cada célula nos 3 logs — cai pela metade de 0 pra 0,3 e depois
-  não melhora mais, só perde célula. `--min-peso` ajusta.
+- Peso cai com |RPMdot| e com variação do MAP numa janela de 1s, na forma
+  `1/(1+(x/escala)²)` (metade na escala, cauda longa) — **classifica, não
+  elimina**. Era gaussiana até 2026-11; a cauda curta zerava amostra com
+  rpmdot moderado, o que somado ao limiar 0,3 apagava área pouco passada.
+- **Limite de volume por célula** (`--max-por-celula`, padrão 5s de amostra
+  por ponto da tabela; 0 desliga) — a lógica do mapa de "hits" do autotune do
+  TS: ponto muito passado fica só com as melhores amostras, ponto pouco
+  passado fica com o que tiver. Pedido do usuário: acertar com amostra ruim é
+  melhor que não acertar; o problema era o contrário, cruzeiro dominando o
+  log. Conta no **ponto da tabela mais próximo** (2450rpm é a coluna 2400),
+  não no intervalo entre bins. "Melhores" com desconto por passagem
+  (`peso × 0,5` a cada segundo já usado da mesma passagem pela célula) —
+  várias passagens curtas valem mais que um cruzeiro longo, que é uma
+  condição só.
+- **Piso padrão: peso ≥ 0,05** (era 0,3) — só tira lixo; quem enxuga célula
+  cheia é o limite acima. Medido nos logs do Omega 2.0 (2026-09-30/10-01): o
+  desvio do erro de lambda dentro da célula ficou ~0,1-0,2pp acima do filtro
+  antigo em 0,3, com mais células cobertas.
+- **Tune achada sozinha**: sem `--tune`, procura `<mesmo nome>.mlg` em
+  `~/docs/tuner/*/DataLogs` e usa a `CurrentTune.msq` daquele projeto; não
+  achando, cai na do Omega 3.6 (logs do nosso app). Antes o padrão fixo era a
+  do 3.6 e os logs do TS (Omega 2.0) saíam nos bins do carro errado. A tune dá
+  os bins reais e a resolução do sensor MAP (`mapMin`/`mapMax` da calibração)
+  pro aviso de bins finos demais.
+- **`Time` inválido ou emendado**: log convertido pelo TS pode vir com `NaN`
+  na 1a linha, ou começar em 0 e pular pra negativo (-2130 → +2123). Isso
+  travava a janela do MAP no índice 0 — media o log inteiro, peso ~0 em quase
+  tudo (foi o que zerou o log de 2026-10-01). Agora linha sem `Time` sai, e
+  `Time` voltando ou com buraco >1s parte o log em trechos independentes
+  (janela, assentamento e lambda casado não atravessam a emenda).
+- Gera um `.msl` novo só com as amostras mantidas + coluna `FilterWeight`,
+  pra abrir no MegaLogViewer, e imprime o mapa de amostras por ponto da
+  tabela (`*` = no limite).
 
 **Achados, todos verificados no dado real (4 logs, ~124 mil amostras
 injetando):**
