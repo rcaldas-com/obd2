@@ -149,7 +149,17 @@ def ler_resolucao_map(caminho_msq):
 
 
 # ---------------------------------------------------------------- derivados
-def preparar(dados):
+def coluna_lambda(dados, forcada=None):
+    """Qual coluna é a sonda de referência. 'Lambda2' só existe no log do
+    nosso app no Omega 3.6, onde a sonda 1 ('Lambda') tem defeito: lê ~5%
+    mais pobre e nem acusa o ar livre do DFCO. Log padrão do TS só tem
+    'Lambda' (a sonda da Speeduino), e aí é ela."""
+    if forcada:
+        return forcada
+    return 'Lambda2' if dados and 'Lambda2' in dados[0] else 'Lambda'
+
+
+def preparar(dados, col_lambda='Lambda'):
     """Anota cada amostra com o que o filtro precisa: flags, estabilidade,
     tempo desde/até o transitório mais próximo e lambda já casado com o
     atraso da sonda."""
@@ -181,7 +191,7 @@ def preparar(dados):
         r['_map'] = num(r.get('MAP'))
         r['_tps'] = num(r.get('TPS'))
         r['_clt'] = num(r.get('CLT'))
-        r['_lam'] = num(r.get('Lambda'))
+        r['_lam'] = num(r.get(col_lambda))
         r['_alvo'] = num(r.get('Lambda Target')) if tem_alvo else None
         r['_ve'] = num(r.get('VE _Current'))
         r['_gammae'] = num(pega_alias(r, 'Gammae', 'GammaE'))
@@ -478,13 +488,15 @@ def relatorio_bins(dados, load_bins, res_map=None):
     print(f'   bins por uso igual ({n_bins} faixas): {sug}')
 
 
-def teste_subida_descida(dados, load_bins, rpm_bins):
-    """Mesma célula, carga subindo x descendo: a mistura difere?"""
-    print('\n--- subida x descida na MESMA célula (amostras mantidas) ---')
+def teste_subida_descida(dados, load_bins, rpm_bins, limiar):
+    """Mesma célula, carga subindo x descendo: a mistura difere? Usa todas
+    as aprovadas, não só as que sobraram do limite por célula — é análise,
+    não saída, e o limite deixaria pouca célula com 20 de cada lado."""
+    print(f'\n--- subida x descida na MESMA célula (peso >= {limiar}, antes do limite) ---')
     grupos = defaultdict(lambda: {'sobe': [], 'desce': [], 'plano': []})
     usaveis = 0
     for r in dados:
-        if not r['_aceito'] or r['_alvo'] in (None, 0) or r['_lam_casado'] is None:
+        if r['_peso'] <= 0 or r['_peso'] < limiar or r['_alvo'] in (None, 0) or r['_lam_casado'] is None:
             continue
         ir = bin_de(r['_rpm'], rpm_bins) if rpm_bins else int((r['_rpm'] or 0) // 500)
         il = bin_de(r['_map'], load_bins) if load_bins else int((r['_map'] or 0) // 10)
@@ -538,6 +550,8 @@ def main():
                     help='piso de peso (só tira o lixo; quem enxuga célula cheia é --max-por-celula)')
     ap.add_argument('--max-por-celula', type=float, default=5.0,
                     help='segundos de amostra por ponto da tabela; 0 = sem limite')
+    ap.add_argument('--lambda', dest='col_lambda', default=None,
+                    help='coluna da sonda de referência; padrão: Lambda2 se existir, senão Lambda')
     ap.add_argument('--saida', default='.')
     args = ap.parse_args()
 
@@ -561,10 +575,12 @@ def main():
             print('  vazio'); continue
         tem_flags = 'Engine' in dados[0] or 'Engine Status' in dados[0]
         n_bruto = len(dados)
-        dados = preparar(dados)
+        col_lam = coluna_lambda(dados, args.col_lambda)
+        dados = preparar(dados, col_lam)
         n_seg = len({r['_seg'] for r in dados})
         print(f'  {n_bruto} amostras ({n_bruto - len(dados)} sem Time válido, {n_seg} trecho(s))'
-              f' | flags da ECU: {"sim" if tem_flags else "não (log antigo, usando GammaE)"}')
+              f' | flags da ECU: {"sim" if tem_flags else "não (log antigo, usando GammaE)"}'
+              f' | sonda: {col_lam}')
 
         motivos = Counter()
         for r in dados:
@@ -581,7 +597,7 @@ def main():
                                       args.min_peso, args.max_por_celula)
         relatorio_celulas(info, bins_cel[0], bins_cel[1], dt, args.max_por_celula)
         relatorio_bins(dados, load_bins, res_map)
-        teste_subida_descida(dados, load_bins, rpm_bins)
+        teste_subida_descida(dados, load_bins, rpm_bins, args.min_peso)
 
         base = os.path.basename(caminho).replace('.msl', '')
         saida = os.path.join(args.saida, f'{base}_filtrado.msl')

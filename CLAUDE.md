@@ -280,6 +280,13 @@ cada coluna renomeada — ver seção de Logs acima).
   tudo (foi o que zerou o log de 2026-10-01). Agora linha sem `Time` sai, e
   `Time` voltando ou com buraco >1s parte o log em trechos independentes
   (janela, assentamento e lambda casado não atravessam a emenda).
+- **Sonda de referência: `Lambda2` quando a coluna existe**, senão `Lambda`
+  (`--lambda` força). Até 2026-11-06 o filtro lia sempre `Lambda`, que no
+  log do nosso app (Omega 3.6) é a sonda 1 com defeito: lê ~5% mais pobre que
+  a `Lambda2` (mediana +0,03 a +0,056) e nem acusa o ar livre do DFCO (no
+  log 09-11, `Lambda2` foi a 2,1-2,3 em 148 cortes, `Lambda` nunca saiu de
+  0,6-1,6). Na seleção quase não muda (o fora de faixa coincide com DFCO, já
+  descartado — 148 de 28 mil amostras no 09-11); muda a análise de erro.
 - Gera um `.msl` novo só com as amostras mantidas + coluna `FilterWeight`,
   pra abrir no MegaLogViewer, e imprime o mapa de amostras por ponto da
   tabela (`*` = no limite).
@@ -317,6 +324,13 @@ injetando):**
    vaporização maior), o mesmo motivo de existir AE/enleanment. **Implicação:
    não deve virar valor de VE** — entra na tabela só o valor das amostras mais
    estáveis; a diferença residual é papel do AE/enleanment, não da VE.
+   **Ressalva (2026-11-06): esses números foram medidos com a sonda 1
+   (`Lambda`, a com defeito).** Refeito com `Lambda2` em peso ≥ 0,3: +2,6 /
+   +1,3 / −0,7 pp nos 3 logs — a consistência de sinal não se sustenta com a
+   sonda boa. A implicação prática (só amostra estável vira VE) continua
+   valendo por si; a explicação "filme de combustível" fica sem
+   confirmação. Nos logs do TS do Omega 2.0 o mesmo teste dá +5 a +8 pp —
+   outro carro, não investigado.
    Pendente: separar "ladeira real" de "MAP subindo" (são a mesma coisa nesse
    teste) exigiria altitude real (GPS) com MAP constante — não fechado, só
    citado se um dia quiser confirmar isso à parte.
