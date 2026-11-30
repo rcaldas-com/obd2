@@ -1,0 +1,30 @@
+{
+  "id": "2026-11-29_base-202501.7_18f45fa5",
+  "data": "2026-11-29",
+  "branch": "base/202501.7",
+  "commit": "18f45fa552cd3412591f60566331b3c009fe449a",
+  "base_tag": "202501.7",
+  "describe": "202501.7-4-g18f45fa5",
+  "carro": null,
+  "placa": null,
+  "pin_layout": null,
+  "notas": null,
+  "pio_env": "megaatmega2560",
+  "flags": [
+    "-DMISSING_TOOTH_ALWAYS_CHECK_GAP"
+  ],
+  "patches": [
+    "48aa1e2b fix: homing do motor de passo também no modo Stepper Closed+Open loop",
+    "d91dba98 feat: opção MISSING_TOOTH_ALWAYS_CHECK_GAP no decoder de dente faltante",
+    "b1a2d92a feat: opção MISSING_TOOTH_SYNC_LOSS_ON_OVERCOUNT (desligada nas builds)",
+    "18f45fa5 build: metadados do base/202501.7 (tag, ambiente, opções ligadas)"
+  ],
+  "assinatura": "speeduino 202501",
+  "uso": {
+    "RAM": "92.8% (used 7599 bytes from 8192 bytes)",
+    "Flash": "88.7% (used 225360 bytes from 253952 bytes)"
+  },
+  "hex_sha256": "39645f0d7a2b664821b66da0e43b723abf529da9a664c2e63d3f908d4ac987a2",
+  "ini_sha256": "86b60fc11541da7c99ac5addcf109cccd915b7ed6c8c2e5809c9bade02911764",
+  "toolchain": "PlatformIO atmelavr 5.3.0, toolchain-atmelavr 1.70300.191015"
+}

@@ -10,3 +10,25 @@ services:
       # montado por fora). Tirar o volume em produção se um dia sair do "só
       # eu uso" pra rodar num lugar fixo.
       - ./src:/usr/share/nginx/html:ro
+      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
+
+  # Backend da tela de firmware (/api/fw/ via nginx): fw.py + PlatformIO.
+  # Mesma imagem que os scripts de ../firmware usam pra compilar. Roda com o
+  # uid do dono do repo (os arquivos de build/inventário ficam dele) e com o
+  # firmware montado no MESMO caminho absoluto do host — os worktrees do git
+  # guardam caminho absoluto.
+  obd2-fw:
+    build: ../firmware/docker
+    image: speeduino-fw:local
+    container_name: obd2-fw
+    restart: unless-stopped
+    user: "${FW_UID:-8484}:${FW_GID:-4}"
+    environment:
+      - FW_IN_DOCKER=1
+      - HOME=/tmp
+    volumes:
+      - ${FW_DIR:-/var/rcaldas/obd2/firmware}:${FW_DIR:-/var/rcaldas/obd2/firmware}
+      # fuso do host: o nome da build leva a data, e a imagem slim é UTC
+      - /etc/localtime:/etc/localtime:ro
+    working_dir: ${FW_DIR:-/var/rcaldas/obd2/firmware}
+    command: ["python3", "server.py"]

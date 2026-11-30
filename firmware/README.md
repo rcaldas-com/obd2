@@ -1,0 +1,120 @@
+# Firmware Speeduino — versões, patches, build, gravação, inventário
+
+Firmware das injeções (Arduino Mega 2560; placas v0.4.4d SMD, v0.4.3d THT e
+a v0.3 do Omega 3.6). Tudo pela linha de comando (`fw.py` e atalhos) ou pela
+tela **Firmware** do app web (`web/`, Configurações → Firmware).
+
+```
+firmware/
+  speeduino/        clone do oficial (repo próprio, ignorado aqui) — branches base/* e car/*
+  fw.py             a ferramenta; fetch_release, build, flash, rebase = atalhos pra ela
+  server.py         backend local da tela web (/api/fw/ via nginx do web/)
+  docker/           imagem com PlatformIO 6.1.18 (build e backend)
+  releases/<v>/     .hex e .ini OFICIAIS baixados (referência / voltar atrás)
+  builds/<id>/      firmware.hex + speeduino.ini + BUILD.md + build.json de cada build
+  INVENTARIO.md     qual build está em qual carro/placa, desde quando
+  sim/              simulação do decoder e teste de gravação sem placa
+```
+
+## Uso
+
+```bash
+cd firmware
+./fw.py versoes                    # oficiais (speeduino.com) x o que tem aqui
+./fetch_release 202501.7           # .hex/.ini oficiais -> releases/202501.7/
+./fw.py branches                   # base/* e car/* com carro, placa, opções, patches
+./build car/omega36-v6             # -> builds/<data>_car-omega36-v6_<commit>/
+./flash                            # escolhe build, lista portas, confirma, grava (avrdude)
+./fw.py inventario registrar --carro "Omega 2.2" --placa "v0.4.4d SMD nº 012" --build <id>
+./rebase 202501.8                  # quando sair versão nova (ver abaixo)
+./fw.py push                       # branches + tags build/* pro repo privado (depois de build/rebase)
+```
+
+App web: `cd ../web && docker compose up -d --build`, abrir `http://localhost:8420/firmware.html`
+(Chrome/Edge — a gravação é WebSerial). Compilar e registrar passam pelo container `obd2-fw`;
+**gravar é no navegador**, com a placa na USB desta máquina. Rebase fica só na linha de comando
+(conflito precisa de revisão).
+
+## Clone e branches
+
+- `speeduino/` é `github.com/speeduino/speeduino` (o `noisymime/speeduino` redireciona pra ele —
+  mesmo repo), remote `upstream`. **Base de produção é sempre uma tag lançada**, nunca o master
+  (reorganizado: decoders foram pra `src/decoders/`, idle pra `src/controllers/`).
+- `base/<versão>` = tag oficial + patches comuns, um commit por patch, mais `rcaldas/base.conf`
+  (tag, ambiente `megaatmega2560`, opções ligadas em todas as builds — passadas por
+  `PLATFORMIO_BUILD_FLAGS`, sem tocar no `platformio.ini` oficial).
+- `car/<carro>` = `base/` + mudanças do carro + `rcaldas/car.conf` (carro, placa, layout de placa
+  que a tune tem que usar). Hoje: `car/omega36-v6` (IGN5/IGN6 em D11/D12 da v0.3) e
+  `car/omega22-v04` — este sem código próprio (60-2, centelha perdida e passo de 4 fios são
+  tune, conferido em `~/docs/tuner/Omega_2.2_0.4`): gera o **mesmo .hex** do `base/`; o branch
+  existe pra ter onde pôr mudança específica do carro e pra build/inventário saírem com o nome
+  do carro e o layout de placa (`v0.4`) no BUILD.md.
+- Toda build marca o commit com a tag `build/<id>` — continua alcançável depois de rebase.
+- Remote `origin` = `github.com/rcaldas-com/speeduino` (privado). `./fw.py push` manda
+  `base/*`, `car/*`, `archive/*`, as tags `build/*` e as tags oficiais dos `base/` — rodar depois
+  de build e de rebase (o backend web não faz push: não tem a chave SSH no container).
+
+## Build
+
+`./build <branch>` compila o que está **commitado** (worktree limpo em `.work/`) no container
+`speeduino-fw:local` e gera `builds/<data>_<branch>_<commit>/`. Antes de compilar confere que a
+assinatura gravada no firmware (`codeVersion` e resposta ao `Q`) é a mesma do `.ini` — é o que
+faz o TunerStudio aceitar o `.ini` oficial da versão; build com assinatura diferente é recusada.
+Nenhum patch atual muda o `.ini`.
+
+Toolchain validado: a tag `202501.7` sem nada compilada aqui sai **byte a byte igual** ao `.hex`
+oficial (`speeduino.com/fw/bin/202501.7.hex`) — atmelavr 5.3.0, avr-gcc 7.3.0.
+
+## Gravação
+
+- CLI: `avrdude -patmega2560 -cwiring -b115200 -D` (mesmos parâmetros do SpeedyLoader), avrdude do
+  pacote do PlatformIO em `.pio-core`. Lembra de fechar o TunerStudio e salvar o `.msq`, lista as
+  portas e pede "sim".
+- Web: `web/src/js/stk500v2.js`, STK500v2 direto pelo WebSerial, conferido contra o
+  `stk500boot.c` do bootloader. Grava da página 0 em diante sem pular (o bootloader apaga páginas
+  em sequência a partir de 0, não pela página escrita), confere lendo de volta, e depois pergunta
+  a versão ao firmware novo (`S`).
+- `sim/teste_gravacao.py`: emulador do bootloader validado com o avrdude real, e o gravador JS
+  testado contra o mesmo emulador — os dois deixam na flash exatamente a imagem do `.hex`.
+  **Ainda não gravado numa placa de verdade pelo navegador**: primeira vez, numa placa de bancada.
+
+## Rebase pra versão nova
+
+`./rebase <tag>`: `git fetch --tags upstream`, cria `base/<tag>` aplicando os patches do último
+`base/` (cherry-pick, `BASE_TAG` atualizado) e leva cada `car/*` pra cima dele (os antigos ficam
+em `archive/<versão>/car/*`). Nada fica pela metade — conflito aborta aquele branch e relata
+commit e arquivos. Commit de correção com trailer `Upstream-Fix: <padrão>` é pulado se o padrão
+já existe na tag nova ("já no oficial", em vez de conflito).
+
+Testado: contra `202501-fixes` (futura 202501.8) aplica tudo limpo; contra o master, o homing é
+reconhecido como já corrigido e o patch do decoder conflita (arquivo mudou de lugar) — vai
+precisar de port à mão quando sair uma versão com essa reorganização.
+
+## Patches comuns (base/202501.7)
+
+1. **Homing do motor de passo no modo Stepper Closed+Open loop** ao passar de USB pra 12 V
+   (`sensors.cpp` só testava STEP_CL/STEP_OL). Helper `isStepperIac()`, mesma ideia do master
+   (PR #1484). `Upstream-Fix: isStepperIac`.
+2. **`MISSING_TOOTH_ALWAYS_CHECK_GAP`** (ligada): com sync e ≥ 2000 rpm, procura a falha em todo
+   dente; falha só vale se durar ≥ (faltam+2)/2 períodos médios da volta anterior; falha válida
+   com contagem incompleta conta sync loss e ressincroniza ali. Abaixo de 2000 rpm ou sem sync, o
+   caminho oficial. Sem a opção, o código compilado é o oficial (o patch só adiciona linhas).
+3. **`MISSING_TOOTH_SYNC_LOSS_ON_OVERCOUNT`** (desligada; exige a 2): passou do nº de dentes sem
+   achar a falha = sync loss em vez de assumir dente 1.
+
+### Simulação (`sim/missing_tooth_sim.py`, port de `triggerPri_missingTooth` + `setFilter`)
+
+Roda 60-2 a 3500 rpm, 1 pulso espúrio em cada posição × 19 frações do intervalo:
+
+| filtro | variante | pior caso (ângulo errado com sync) | persistente | silenciosos |
+|---|---|---|---|---|
+| Off | oficial | 7,98 voltas (= até o fim da simulação) | 1102/1102 | 875 |
+| Off | ALWAYS_CHECK_GAP | 1,00 volta | 0 | 0 |
+| Medium | oficial | 7,29 voltas | 25/245 | 198 |
+| Medium | ALWAYS_CHECK_GAP | 1,00 volta | 0 | 0 |
+
+"Silencioso" = ângulo errado sem nenhum sync loss contado. Rampas sem ruído até 50.000 rpm/s:
+nenhum falso positivo com ALWAYS_CHECK_GAP. A opção 3 ganha 1 dente no pior caso mas, em
+aceleração forte (≥ 25.000 rpm/s na 36-1, ≥ 45.000 na 60-2), rejeita uma falha real e vira sync
+loss de verdade — por isso desligada. Abaixo de 2000 rpm tudo idêntico ao oficial. A simulação
+modela ignição não sequencial (os carros de hoje); com came, o próprio came corrige a fase.

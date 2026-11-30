@@ -1,0 +1,6 @@
+# Clone do firmware oficial (repo próprio, remote upstream) — não é código daqui.
+/speeduino/
+# Cache do PlatformIO (toolchain, plataforma, libs) e worktrees de build.
+/.pio-core/
+/.work/
+__pycache__/

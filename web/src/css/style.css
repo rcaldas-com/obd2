@@ -197,6 +197,16 @@ body {
   cursor: not-allowed;
 }
 
+#settings-content a.link-btn {
+  display: inline-block;
+  padding: 8px 16px;
+  border-radius: 6px;
+  background: #2196f3;
+  color: #fff;
+  font-size: 14px;
+  text-decoration: none;
+}
+
 #btn-disconnect,
 #btn-disconnect-speeduino,
 #btn-log-stop {

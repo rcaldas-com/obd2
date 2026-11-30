@@ -23,11 +23,23 @@ comanda é a Speeduino. Isso é a base do recurso mais importante do app hoje
 acusa. Ou seja, dá pra usar a original como detector de detonação emprestado
 enquanto se sobe o ponto na Speeduino.
 
-**Firmware da Speeduino é modificado**, não é o oficial: fica em
-`~/docs/speeduino/speeduino-202501.7_6ign` — build 202501.7 alterada para 6
-saídas de ignição (o carro usa Wasted COP). A assinatura serial continua
-`"speeduino 202501"`, que é o que `SpeeduinoManager.verifySignature()` espera —
-não mudar isso sem conferir lá.
+**Firmware da Speeduino é modificado**, não é o oficial: build 202501.7 com
+6 saídas de ignição (o carro usa Wasted COP). O que está gravado hoje saiu da
+cópia manual `~/docs/speeduino/speeduino-202501.7_6ign`; desde 2026-11-29 o
+controle é `firmware/` (branch `car/omega36-v6`, ver `firmware/README.md` e
+`firmware/INVENTARIO.md`). A assinatura serial continua `"speeduino 202501"`,
+que é o que `SpeeduinoManager.verifySignature()` espera — o `build` do
+`firmware/` recusa build cuja assinatura não bata com a do `.ini`.
+
+## Firmware (firmware/) — versões, patches, build, gravação, inventário
+
+`firmware/fw.py` (atalhos `fetch_release`, `build`, `flash`, `rebase`) + tela
+`web/src/firmware.html` com backend `firmware/server.py` (container `obd2-fw`
+no compose do `web/`, `/api/fw/` pelo nginx). Clone do oficial em
+`firmware/speeduino/` (repo próprio, ignorado aqui) com branches `base/<versão>`
+(tag + patches comuns) e `car/*`. Só o `pio run` roda em container (host sem
+`python3-venv`); a gravação pelo navegador é `web/src/js/stk500v2.js`. Detalhes,
+decisões e resultado da simulação do decoder no `firmware/README.md`.
 
 ## As três telas (e por que cada uma lê o que lê)
 
@@ -403,6 +415,10 @@ todos; a Speeduino tem porta própria, então seu loop roda sempre, não só na
 tela de dashboard) e a troca de tela — que só existe como estado de UI, sem
 efeito na exclusividade de porta serial (isso já é garantido pelo SO, do
 mesmo jeito nas duas plataformas).
+
+Tela de firmware (`firmware.html` + `firmware.js` + `stk500v2.js`, link em
+Configurações): página à parte com rolagem — não mexe no painel. Ver seção
+Firmware acima.
 
 Fora de escopo por enquanto: tela de ponto/`KnockWatch` (é ao vivo por
 natureza — analisar depois sem lembrar da condição de pista é o problema que

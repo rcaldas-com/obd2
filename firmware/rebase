@@ -1,0 +1,3 @@
+#!/bin/sh
+# Atalho pro fw.py (ver fw.py --help).
+exec python3 "$(dirname "$0")/fw.py" rebase "$@"
