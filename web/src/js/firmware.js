@@ -162,12 +162,17 @@ async function acompanharJob(id) {
 
 // ------------------------------------------------------------------ gravar
 let gravando = false;
+// id da build aberta no diálogo — numa variável e não em data-* do diálogo:
+// o handler de cliques global reconhece botões por data-build/data-gravar,
+// e um data-build no <dialog> fazia todo clique lá dentro virar "Compilar"
+// (preventDefault cancelava a marcação das caixas)
+let buildDoDialogo = null;
 
 function abrirGravar(id) {
   const b = estado.builds.find((x) => x.id === id);
   if (!b) return;
   const dlg = $('dlg-gravar');
-  dlg.dataset.build = id;
+  buildDoDialogo = id;
   $('grv-info').innerHTML = `<dl class="info-build">
     <dt>Build</dt><dd class="mono">${esc(b.id)}</dd>
     <dt>Carro</dt><dd>${esc(b.carro || 'base (sem carro específico)')}</dd>
@@ -178,8 +183,12 @@ function abrirGravar(id) {
   dlg.querySelectorAll('#grv-checklist input').forEach((c) => { c.checked = false; c.disabled = false; });
   dlg.querySelector('.grv-progresso').hidden = true;
   $('grv-log').textContent = '';
-  $('btn-grv-iniciar').disabled = false;
+  const semSerial = !('serial' in navigator);
+  $('btn-grv-iniciar').disabled = semSerial;
   $('btn-grv-iniciar').textContent = 'Escolher porta e gravar';
+  if (semSerial) {
+    logGravar('Este navegador não tem WebSerial (Firefox não tem). Gravar: Chrome/Chromium/Edge em http://localhost:8420, ou ./flash no terminal.');
+  }
   dlg.showModal();
 }
 
@@ -195,7 +204,7 @@ async function gravar() {
     logGravar('Marque os três itens antes de gravar.');
     return;
   }
-  const id = dlg.dataset.build;
+  const id = buildDoDialogo;
   const b = estado.builds.find((x) => x.id === id);
   const sessao = new SerialSession();
   gravando = true;

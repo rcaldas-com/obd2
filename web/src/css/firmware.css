@@ -145,6 +145,8 @@ legend { color: var(--fraco); padding: 0 6px; }
 fieldset label { display: flex; gap: 8px; align-items: flex-start; margin: 6px 0; }
 .botoes { display: flex; gap: 8px; justify-content: flex-end; margin-top: 12px; }
 .grv-progresso { display: flex; align-items: center; gap: 10px; margin: 10px 0; }
+/* display:flex acima ganharia do [hidden] da UA stylesheet (mesma armadilha do style.css) */
+.grv-progresso[hidden] { display: none; }
 .barra { flex: 1; height: 10px; background: #0b1020; border-radius: 5px; overflow: hidden; }
 #grv-barra { height: 100%; width: 0; background: var(--azul); transition: width 0.1s; }
 #grv-log { max-height: 180px; margin-top: 8px; }
