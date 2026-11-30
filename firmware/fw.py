@@ -323,7 +323,7 @@ def render_build_md(i):
         f'- **Versão base:** {i["base_tag"]} (oficial) — `{i["describe"]}`',
         f'- **Branch / commit:** `{i["branch"]}` @ `{i["commit"][:12]}` (tag `build/{i["id"]}`)',
         f'- **Carro:** {i["carro"] or "— (base, sem carro)"}',
-        f'- **Placa:** {i["placa"] or "—"}',
+        f'- **Placa da ECU:** {i["placa"] or "—"}',
     ]
     if i.get('pin_layout'):
         linhas.append(f'- **Layout de placa no TunerStudio:** `{i["pin_layout"]}` (a tune TEM que usar esse)')
@@ -437,7 +437,9 @@ def flash(alvo, porta=None, sim=False):
 
 
 # ---------------------------------------------------------------- inventário
-CAB_HIST = '| Data | Carro | Placa | Build | Firmware | Obs |'
+# 'placa' nos dicts/API = versão da placa da ECU (v0.4.4d SMD...), não placa
+# do veículo — por isso o título visível é "Versão da placa"
+CAB_HIST = '| Data | Carro | Versão da placa | Build | Firmware | Obs |'
 
 
 def ler_inventario():
@@ -448,29 +450,33 @@ def ler_inventario():
     parte = txt.split('## Histórico', 1)[-1] if '## Histórico' in txt else ''
     regs = []
     for ln in parte.splitlines():
-        if not ln.startswith('|') or ln.startswith(CAB_HIST) or re.match(r'\|\s*-', ln):
+        if not ln.startswith('|') or re.match(r'\|\s*-', ln):
             continue
         cel = [c.strip() for c in ln.strip().strip('|').split('|')]
+        if cel[0] == 'Data':   # cabeçalho (qualquer versão do título das colunas)
+            continue
         if len(cel) >= 6:
             regs.append(dict(zip(('data', 'carro', 'placa', 'build', 'firmware', 'obs'), cel[:6])))
     return regs
 
 
 def escrever_inventario(regs):
-    """Reescreve o arquivo: 'Atual' (último registro por placa) gerado do
-    histórico, que é a fonte. Editar à mão é ok — só manter a tabela."""
+    """Reescreve o arquivo: 'Atual' (último registro de cada carro) gerado
+    do histórico, que é a fonte. Editar à mão é ok — só manter a tabela.
+    Agrupa por carro e não pela placa: a coluna é a VERSÃO da placa, que se
+    repete entre carros."""
     regs = sorted(regs, key=lambda r: r['data'])
     atual = {}
     for r in regs:
-        atual[r['placa']] = r
+        atual[r['carro']] = r
     lin = ['# Inventário de firmware', '',
-           'Qual firmware está em qual carro/placa. A fonte é o **Histórico** (uma linha por gravação, '
-           'mais nova embaixo); **Atual** é gerado dele — último registro de cada placa. Registrar com '
-           '`./fw.py inventario registrar ...` ou pela tela de firmware do app web, ou à mão mantendo o '
-           'formato da tabela.', '',
-           '## Atual', '', '| Placa | Carro | Build | Firmware | Desde |', '|---|---|---|---|---|']
+           'Qual firmware está em qual carro, em qual versão de placa. A fonte é o **Histórico** (uma linha '
+           'por gravação, mais nova embaixo); **Atual** é gerado dele — último registro de cada carro. '
+           'Registrar com `./fw.py inventario registrar ...` ou pela tela de firmware do app web, ou à mão '
+           'mantendo o formato da tabela.', '',
+           '## Atual', '', '| Carro | Versão da placa | Build | Firmware | Desde |', '|---|---|---|---|---|']
     for r in sorted(atual.values(), key=lambda r: r['carro']):
-        lin.append(f'| {r["placa"]} | {r["carro"]} | {r["build"]} | {r["firmware"]} | {r["data"]} |')
+        lin.append(f'| {r["carro"]} | {r["placa"]} | {r["build"]} | {r["firmware"]} | {r["data"]} |')
     lin += ['', '## Histórico', '', CAB_HIST, '|---|---|---|---|---|---|']
     for r in regs:
         lin.append('| ' + ' | '.join(r[k].replace('|', '/') for k in
@@ -480,7 +486,7 @@ def escrever_inventario(regs):
 
 def registrar(carro, placa, build_id, obs='', data=None):
     if not carro or not placa:
-        raise Erro('carro e placa são obrigatórios')
+        raise Erro('carro e versão da placa são obrigatórios')
     firmware = '—'
     if build_id and build_id != '—':
         i = json.load(open(os.path.join(caminho_build(build_id), 'build.json')))
@@ -629,7 +635,9 @@ def main():
     p = sub.add_parser('rebase'); p.add_argument('nova_tag'); p.add_argument('--de')
     p = sub.add_parser('inventario')
     p.add_argument('acao', nargs='?', choices=['registrar'])
-    p.add_argument('--carro'); p.add_argument('--placa'); p.add_argument('--build')
+    p.add_argument('--carro')
+    p.add_argument('--placa', help='versão da placa da ECU (ex.: v0.4.4d SMD)')
+    p.add_argument('--build')
     p.add_argument('--obs', default=''); p.add_argument('--data')
     sub.add_parser('push')
     a = ap.parse_args()
@@ -668,7 +676,7 @@ def main():
             flash(alvo, a.porta, a.simular)
             if not a.simular and os.path.isdir(os.path.join(BUILDS, alvo)) and \
                     input('registrar no INVENTARIO.md? [s/N] ').strip().lower() == 's':
-                registrar(input('carro: ').strip(), input('placa (modelo + nº/serial): ').strip(), alvo,
+                registrar(input('carro: ').strip(), input('versão da placa (ex.: v0.4.4d SMD): ').strip(), alvo,
                           input('obs: ').strip())
         elif a.cmd == 'rebase':
             r = rebase(a.nova_tag, a.de)

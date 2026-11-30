@@ -116,15 +116,16 @@ function desenharBuilds() {
 function desenharInventario() {
   const hist = estado.inventario;
   const atual = new Map();
-  for (const r of [...hist].sort((a, b) => a.data.localeCompare(b.data))) atual.set(r.placa, r);
+  // último registro de cada CARRO (a versão da placa se repete entre carros)
+  for (const r of [...hist].sort((a, b) => a.data.localeCompare(b.data))) atual.set(r.carro, r);
   const linha = (r, comObs) => `<tr><td>${esc(r.data)}</td><td>${esc(r.carro)}</td><td>${esc(r.placa)}</td>
     <td class="mono">${esc(r.build)}</td><td>${esc(r.firmware)}</td>${comObs ? `<td>${esc(r.obs)}</td>` : ''}</tr>`;
   $('inv-atual').innerHTML = atual.size
-    ? `<div class="tabela-rolagem"><table><tr><th>Desde</th><th>Carro</th><th>Placa</th><th>Build</th><th>Firmware</th></tr>
+    ? `<div class="tabela-rolagem"><table><tr><th>Desde</th><th>Carro</th><th>Versão da placa</th><th>Build</th><th>Firmware</th></tr>
        ${[...atual.values()].map((r) => linha(r, false)).join('')}</table></div>`
     : '<p class="dica">Nada registrado ainda.</p>';
   $('inv-historico').innerHTML = hist.length
-    ? `<div class="tabela-rolagem"><table><tr><th>Data</th><th>Carro</th><th>Placa</th><th>Build</th><th>Firmware</th><th>Obs</th></tr>
+    ? `<div class="tabela-rolagem"><table><tr><th>Data</th><th>Carro</th><th>Versão da placa</th><th>Build</th><th>Firmware</th><th>Obs</th></tr>
        ${hist.map((r) => linha(r, true)).join('')}</table></div>`
     : '<p class="dica">vazio</p>';
   const sel = document.querySelector('#form-inv select[name=build]');
@@ -176,7 +177,7 @@ function abrirGravar(id) {
   $('grv-info').innerHTML = `<dl class="info-build">
     <dt>Build</dt><dd class="mono">${esc(b.id)}</dd>
     <dt>Carro</dt><dd>${esc(b.carro || 'base (sem carro específico)')}</dd>
-    <dt>Placa</dt><dd>${esc(b.placa || '—')}</dd>
+    <dt>Placa da ECU</dt><dd>${esc(b.placa || '—')}</dd>
     ${b.pin_layout ? `<dt>Layout na tune</dt><dd class="destaque">${esc(b.pin_layout)}</dd>` : ''}
     <dt>Versão</dt><dd>${esc(b.base_tag)} + ${b.patches.length} commits · ${esc(b.flags.join(' ') || 'sem opções')}</dd>
     <dt>sha256</dt><dd class="mono">${esc(b.hex_sha256.slice(0, 16))}…</dd></dl>`;
@@ -255,7 +256,7 @@ function prepararRegistro(b) {
   f.build.value = b.id;
   if (b.carro) f.carro.value = b.carro;
   f.obs.value = '';
-  logGravar('Formulário do inventário preenchido com esta build — falta a placa (lá embaixo).');
+  logGravar('Formulário do inventário preenchido com esta build — falta a versão da placa (lá embaixo).');
 }
 
 // ---------------------------------------------------------------- eventos

@@ -25,7 +25,7 @@ cd firmware
 ./fw.py branches                   # base/* e car/* com carro, placa, opções, patches
 ./build car/omega36-v6             # -> builds/<data>_car-omega36-v6_<commit>/
 ./flash                            # escolhe build, lista portas, confirma, grava (avrdude)
-./fw.py inventario registrar --carro "Omega 2.2" --placa "v0.4.4d SMD nº 012" --build <id>
+./fw.py inventario registrar --carro "Omega 2.2" --placa "v0.4.4d SMD" --build <id>
 ./rebase 202501.8                  # quando sair versão nova (ver abaixo)
 ./fw.py push                       # branches + tags build/* pro repo privado (depois de build/rebase)
 ```
