@@ -2,13 +2,13 @@
 
 Firmware das injeções (Arduino Mega 2560; placas v0.4.4d SMD, v0.4.3d THT e
 a v0.3 do Omega 3.6). Tudo pela linha de comando (`fw.py` e atalhos) ou pela
-tela **Firmware** do app web (`web/`, Configurações → Firmware).
+tela **Firmware** do app efi (repo `rcaldas-com/efi`, Configurações → Firmware).
 
 ```
 firmware/
   speeduino/        clone do oficial (repo próprio, ignorado aqui) — branches base/* e car/*
   fw.py             a ferramenta; fetch_release, build, flash, rebase = atalhos pra ela
-  server.py         backend local da tela web (/api/fw/ via nginx do web/)
+  server.py         backend local da tela do efi (/api/fw/ via nginx do efi, serviço efi-fw)
   docker/           imagem com PlatformIO 6.1.18 (build e backend)
   releases/<v>/     .hex e .ini OFICIAIS baixados (referência / voltar atrás)
   builds/<id>/      firmware.hex + speeduino.ini + BUILD.md + build.json de cada build
@@ -30,8 +30,9 @@ cd firmware
 ./fw.py push                       # branches + tags build/* pro repo privado (depois de build/rebase)
 ```
 
-App web: `cd ../web && docker compose up -d --build`, abrir `http://localhost:8420/firmware.html`
-(Chrome/Edge — a gravação é WebSerial). Compilar e registrar passam pelo container `obd2-fw`;
+App web (efi): `cd /var/rcaldas/rcaldas && docker compose up -d efi efi-fw`, abrir
+`http://localhost:8420/firmware.html` (Chrome/Edge — a gravação é WebSerial). Compilar e
+registrar passam pelo container `efi-fw`;
 **gravar é no navegador**, com a placa na USB desta máquina. Rebase fica só na linha de comando
 (conflito precisa de revisão).
 
@@ -70,7 +71,7 @@ oficial (`speeduino.com/fw/bin/202501.7.hex`) — atmelavr 5.3.0, avr-gcc 7.3.0.
 - CLI: `avrdude -patmega2560 -cwiring -b115200 -D` (mesmos parâmetros do SpeedyLoader), avrdude do
   pacote do PlatformIO em `.pio-core`. Lembra de fechar o TunerStudio e salvar o `.msq`, lista as
   portas e pede "sim".
-- Web: `web/src/js/stk500v2.js`, STK500v2 direto pelo WebSerial, conferido contra o
+- Web: `src/js/stk500v2.js` do efi, STK500v2 direto pelo WebSerial, conferido contra o
   `stk500boot.c` do bootloader. Grava da página 0 em diante sem pular (o bootloader apaga páginas
   em sequência a partir de 0, não pela página escrita), confere lendo de volta, e depois pergunta
   a versão ao firmware novo (`S`).

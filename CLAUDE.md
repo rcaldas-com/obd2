@@ -34,11 +34,11 @@ que é o que `SpeeduinoManager.verifySignature()` espera — o `build` do
 ## Firmware (firmware/) — versões, patches, build, gravação, inventário
 
 `firmware/fw.py` (atalhos `fetch_release`, `build`, `flash`, `rebase`) + tela
-`web/src/firmware.html` com backend `firmware/server.py` (container `obd2-fw`
-no compose do `web/`, `/api/fw/` pelo nginx). Clone do oficial em
+`firmware.html` do app **efi** com backend `firmware/server.py` (serviço
+`efi-fw` no compose da stack `rcaldas`, `/api/fw/` pelo nginx do efi). Clone do oficial em
 `firmware/speeduino/` (repo próprio, ignorado aqui) com branches `base/<versão>`
 (tag + patches comuns) e `car/*`. Só o `pio run` roda em container (host sem
-`python3-venv`); a gravação pelo navegador é `web/src/js/stk500v2.js`. Detalhes,
+`python3-venv`); a gravação pelo navegador é o `stk500v2.js` do efi. Detalhes,
 decisões e resultado da simulação do decoder no `firmware/README.md`.
 
 ## As três telas (e por que cada uma lê o que lê)
@@ -374,56 +374,14 @@ filtro pra isso depois.
 USB é o quê), `UsbSerialSession.java`, `GpsSpeedProvider.java`,
 `AlertManager.java`.
 
-## Porte web (web/) — WebSerial + Docker
+## Versão web: repo `efi` (efi.rcaldas.com)
 
-Mesmo app, rodando no navegador (Chrome/Edge, precisa de contexto seguro —
-`http://localhost` conta, IP de rede não) em vez de instalado no celular.
-Container só serve estático (`nginx:alpine`, sem build step — ES modules
-direto, `<script type="module">`); a comunicação serial acontece no próprio
-navegador via `navigator.serial` (WebSerial), não no container — Docker aqui
-é só o servidor de arquivos, USB nunca entra nele.
-
-Portado até agora: telas de lambda e dashboard, alertas de tensão/água,
-log .msl. Arquitetura por arquivo, cada um porte direto do equivalente
-Android:
-
-- `serial.js` — porte de `UsbSerialSession`, mas com uma diferença
-  deliberada: um único loop de leitura (`_pump`) persistente por trás de um
-  buffer de bytes compartilhado, em vez de repetir `reader.read()` a cada
-  timeout (que correria risco de uma leitura abandonada roubar o próximo
-  pedaço de dado — a WebSerial não tem `read(buf, timeoutMs)` bloqueante
-  como o Android). Serve tanto o protocolo texto do ELM327 (`readUntil`)
-  quanto o binário da Speeduino (`byteLength/peekBytes/takeBytes/waitForBytes`).
-- `elm327.js` / `speeduino.js` — porte de `Elm327Manager`/`SpeeduinoManager`,
-  mesmos PIDs, offsets, escalas e CRC32 (conferido contra `java.util.zip.CRC32`
-  e `zlib.crc32` do Python).
-- `dashboard.js` — porte de `DashboardView` pra Canvas 2D (mapeamento quase
-  1:1: `Paint`→`ctx.fillStyle`, `drawArc`→`ctx.arc`, `drawRoundRect`→
-  `ctx.roundRect`, nativo desde Chrome 99 — seguro dado que o app já exige
-  Chromium pela WebSerial).
-- `alerts.js` — porte de `AlertManager`, só os dois alertas fixos (tensão
-  baixa, água quente); os alertas personalizados por PID (`CustomAlertRule`,
-  com tela própria de cadastro no Android) ficaram de fora — o web app ainda
-  não tem tela de configurações.
-- `mslLogger.js` — porte de `MslLogger`, mesmas colunas/ordem/motivos (ver
-  `## Logs` acima). Sem `java.io` aqui: usa a File System Access API
-  (`showSaveFilePicker` + stream gravável), Chromium-only como o resto.
-
-`app.js` orquestra os dois loops de poll independentes (mesma razão do
-Android: a porta do ELM327 é uma só, cada PID a mais nela derruba a taxa de
-todos; a Speeduino tem porta própria, então seu loop roda sempre, não só na
-tela de dashboard) e a troca de tela — que só existe como estado de UI, sem
-efeito na exclusividade de porta serial (isso já é garantido pelo SO, do
-mesmo jeito nas duas plataformas).
-
-Tela de firmware (`firmware.html` + `firmware.js` + `stk500v2.js`, link em
-Configurações): página à parte com rolagem — não mexe no painel. Ver seção
-Firmware acima.
-
-Fora de escopo por enquanto: tela de ponto/`KnockWatch` (é ao vivo por
-natureza — analisar depois sem lembrar da condição de pista é o problema que
-ela existe pra evitar; não portada), GPS (velocidade vem só do PID 010D),
-tela de configurações/alertas personalizados.
+O porte para o navegador (que era a pasta `web/` daqui) virou o repo
+`rcaldas-com/efi` em 12/2026, submódulo `efi/` da stack `rcaldas`
+(`/var/rcaldas/rcaldas/efi`), com histórico preservado. Roda no
+computador (WebSerial) e no celular Android (WebUSB, PWA). Arquitetura,
+o que foi portado e o que falta: `CLAUDE.md` do efi. Mudança de protocolo,
+PID ou coluna de log feita aqui no Android precisa ser repetida lá.
 
 ## Fora deste repo
 

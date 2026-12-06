@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """
-Backend local da tela de firmware do app web (web/src/firmware.html).
-Só stdlib; roda na imagem speeduino-fw (git + PlatformIO), sobe pelo
-docker-compose do web/ e fica atrás do nginx do app em /api/fw/.
+Backend local da tela de firmware do app efi (repo rcaldas-com/efi,
+src/firmware.html). Só stdlib; roda na imagem speeduino-fw (git +
+PlatformIO), sobe como serviço efi-fw no docker-compose da stack rcaldas e
+fica atrás do nginx do efi em /api/fw/.
 
 Expõe o fw.py: estado (versões, branches, builds, inventário), baixar
 release oficial, compilar (job em segundo plano com log), arquivos de
 build/release e registrar no inventário. Gravar NÃO passa por aqui — é no
-navegador, via WebSerial (web/src/js/stk500v2.js). Rebase também não: é
+navegador, via WebSerial (efi: src/js/stk500v2.js). Rebase também não: é
 operação de revisar conflito, fica na linha de comando (./rebase).
 
     python3 server.py [--porta 8421]
