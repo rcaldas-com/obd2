@@ -216,10 +216,12 @@ Engine, Accel Enrich`
 Objetivo: usar os logs pra corrigir a tabela VE (motor tunado com 35% de
 etanol, tabela original não reflete isso direito). Fica em `filter_log/`
 (ignorado no git — são dados de teste, não código; ver `.gitignore`, cobre
-`.msl` e `.mlg`). `.mlg` (formato binário nativo do TunerStudio) não é
-decodificado aqui — converter pra `.msl` no próprio TunerStudio antes; não
-compensa reimplementar um formato binário proprietário pra um caso pouco
-frequente, e o conversor do TS já garante escala/campo corretos.
+`.msl` e `.mlg`). `.mlg` (formato binário nativo do TunerStudio) vira
+`.msl` com **`filter_log/mlg2msl.py`** (desde 2026-12-08; antes a decisão era
+depender do conversor do TS). Formato MLVLG v1/v2; o TS 3.6 grava um campo
+de bits tipo 16 (Engine Prot. RPM/CLT, 1 byte, nomes na área de info) que
+sai como byte cru. Conferido contra um `.msl` exportado pelo TS do mesmo log:
+mesmo número de registros, zero divergência nas colunas usadas.
 
 **`filter_log/ve_filter.py`** — filtra um `.msl` deixando só os momentos
 utilizáveis, com **peso contínuo (0-1) por amostra**, não corte binário: o que
