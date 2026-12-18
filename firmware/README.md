@@ -45,11 +45,11 @@ registrar passam pelo container `efi-fw`;
   (tag, ambiente `megaatmega2560`, opções ligadas em todas as builds — passadas por
   `PLATFORMIO_BUILD_FLAGS`, sem tocar no `platformio.ini` oficial).
 - `car/<carro>` = `base/` + mudanças do carro + `rcaldas/car.conf` (carro, placa, layout de placa
-  que a tune tem que usar). Hoje: `car/omega36-v6` (IGN5/IGN6 em D11/D12 da v0.3) e
-  `car/omega22-v04` — este sem código próprio (60-2, centelha perdida e passo de 4 fios são
-  tune, conferido em `~/docs/tuner/Omega_2.2_0.4`): gera o **mesmo .hex** do `base/`; o branch
-  existe pra ter onde pôr mudança específica do carro e pra build/inventário saírem com o nome
-  do carro e o layout de placa (`v0.4`) no BUILD.md.
+  que a tune tem que usar, `EXTRA_FLAGS` somadas às do `base.conf`). Hoje: `car/omega36-v6`
+  (IGN5/IGN6 em D11/D12 da v0.3) e `car/omega22-v04` — este sem código próprio (60-2, centelha
+  perdida e passo de 4 fios são tune, conferido em `~/docs/tuner/Omega_2.2_0.4`), só liga
+  `BARO_LOAD_WEIGHT` no `EXTRA_FLAGS`; o branch existe pra ter onde pôr opção/mudança do carro e
+  pra build/inventário saírem com o nome do carro e o layout de placa (`v0.4`) no BUILD.md.
 - Toda build marca o commit com a tag `build/<id>` — continua alcançável depois de rebase.
 - Remote `origin` = `github.com/rcaldas-com/speeduino` (privado). `./fw.py push` manda
   `base/*`, `car/*`, `archive/*`, as tags `build/*` e as tags oficiais dos `base/` — rodar depois
@@ -102,6 +102,44 @@ precisar de port à mão quando sair uma versão com essa reorganização.
    caminho oficial. Sem a opção, o código compilado é o oficial (o patch só adiciona linhas).
 3. **`MISSING_TOOTH_SYNC_LOSS_ON_OVERCOUNT`** (desligada; exige a 2): passou do nº de dentes sem
    achar a falha = sync loss em vez de assumir dente 1.
+4. **`BARO_LOAD_WEIGHT`** (desligada no `base/`; ligada no `car/omega22-v04`): correção
+   barométrica de combustível ponderada pela carga. O oficial aplica o % da `baroFuelTable` igual
+   em qualquer carga; medido no Omega 2.2 a 90 kPa de baro, o motor pede ~+4-5% em carga leve
+   (MAP/baro ~0,5) e só ~+1% perto de plena carga (~0,95) — gás residual/contrapressão de escape.
+   Com a opção a tabela fica **calibrada para carga leve** e `correctionBaro()` aplica só uma
+   fração dela:
+   - `peso` = `BARO_LW_W_HI` com MAP/baro ≤ `BARO_LW_RATIO_LO`, `BARO_LW_W_LO` com MAP/baro ≥
+     `BARO_LW_RATIO_HI`, linear entre os dois;
+   - `efetivo = 100 + (tabela − 100) × peso / 100`, arredondado ao inteiro mais próximo (truncar
+     faria +0,8% virar 0), saturado em 0..255. Só inteiros; tabela < 100 funciona igual
+     (redução também é ponderada). `baro` = 0 (sem leitura) devolve a tabela.
+
+   | constante | padrão | |
+   |---|---|---|
+   | `BARO_LW_RATIO_LO` | 55 | MAP/baro em %; abaixo disso, peso `W_HI` |
+   | `BARO_LW_RATIO_HI` | 95 | acima disso, peso `W_LO` |
+   | `BARO_LW_W_HI` | 100 | peso em % (tabela inteira) |
+   | `BARO_LW_W_LO` | 20 | peso em % perto de plena carga |
+
+   Exemplo com tabela 104 (+4%) a baro 90: MAP 45 → 104, MAP 72 → 102, MAP 88 → 101.
+   Ligar: `EXTRA_FLAGS="-DBARO_LOAD_WEIGHT"` no `rcaldas/car.conf` do carro (ou no `BUILD_FLAGS`
+   do `base.conf` pra todos); trocar uma constante: `-DBARO_LW_W_LO=30` etc. no mesmo lugar
+   (`static_assert` recusa combinação fora de faixa ou que estouraria int16 no AVR). Nada muda no
+   `.ini` nem em página/EEPROM; o canal **Gbaro** (`baroCorrection`) mostra o valor efetivo, então
+   o log já registra quanto foi aplicado. Depende de MAP e baro coerentes: sensor de baro separado,
+   ou baro lido pelo MAP na partida — com MAP descalibrado a razão sai errada. Sem a opção o
+   `.hex` é byte a byte o mesmo de antes; com ela, +260 bytes de flash, RAM igual.
+
+### Testes unitários do oficial
+
+`test/test_fuel` (inclui os casos do patch 4) roda no simavr, no mesmo container da build:
+
+    docker run --rm --user $(id -u):$(id -g) -e HOME=/tmp \
+      -e PLATFORMIO_CORE_DIR=$PWD/.pio-core -v $PWD:$PWD -w $PWD/speeduino \
+      -e PLATFORMIO_BUILD_FLAGS="-DMISSING_TOOTH_ALWAYS_CHECK_GAP -DBARO_LOAD_WEIGHT" \
+      speeduino-fw:local pio test -e megaatmega2560_sim_unittest -f test_fuel
+
+(o env nativo do `platformio.ini` ignora o `test_fuel`). 95/95 com `BARO_LOAD_WEIGHT`, 88/88 sem.
 
 ### Simulação (`sim/missing_tooth_sim.py`, port de `triggerPri_missingTooth` + `setFilter`)
 
