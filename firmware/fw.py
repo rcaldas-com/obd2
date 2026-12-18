@@ -8,6 +8,8 @@ patches, build, gravação e inventário de qual firmware está em qual carro.
     fw.py branches                     base/* e car/* com carro, placa e patches
     fw.py build <branch>               compila -> builds/<data>_<branch>_<commit>/
     fw.py flash [build|arquivo.hex]    lista portas, confirma e grava (avrdude)
+    fw.py eeprom ler|apagar            backup da EEPROM em eeprom/ | backup + tudo 0xFF
+                                      (via eeprom_tool/; depois gravar a Speeduino de novo)
     fw.py rebase <nova_tag>            leva base/* e car/* pra uma tag nova
     fw.py inventario [registrar ...]   mostra / registra no INVENTARIO.md
     fw.py push                         manda base/*, car/*, archive/* e tags build/* pro origin
@@ -42,6 +44,9 @@ RELEASES = os.path.join(FW, 'releases')
 PIO_CORE = os.path.join(FW, '.pio-core')
 INVENTARIO = os.path.join(FW, 'INVENTARIO.md')
 IMAGEM = 'speeduino-fw:local'
+# -c wiring = stk500v2 + pulso de DTR pra resetar a placa (SpeedyLoader). Os
+# testes com o emulador (pty, sem DTR) trocam por 'stk500v2'.
+PROGRAMADOR = 'wiring'
 DENTRO_DO_DOCKER = os.environ.get('FW_IN_DOCKER') == '1'
 
 # De onde o SpeedyLoader (github.com/speeduino/SpeedyLoader, renderer.js)
@@ -411,29 +416,176 @@ def flash(alvo, porta=None, sim=False):
     log('  2. Salve o .msq do carro (File > Save Tune As) — gravar firmware pode')
     log('     zerar/reescrever a EEPROM, e a tune do carro é a única cópia que importa.')
     log(f'\nfirmware: {desc}\n          {hexp}')
-    if not porta:
-        ps = portas()
-        if not ps:
-            raise Erro('nenhuma porta serial (/dev/ttyACM*, /dev/ttyUSB*) — a placa está ligada na USB?')
-        for n, (p, nome) in enumerate(ps, 1):
-            log(f'  [{n}] {p}  {nome}')
-        esc = input('porta (número): ').strip()
-        if not esc.isdigit() or not 1 <= int(esc) <= len(ps):
-            raise Erro('cancelado')
-        porta = ps[int(esc) - 1][0]
+    porta = escolher_porta(porta)
     if input(f'gravar em {porta}? digite "sim": ').strip().lower() != 'sim':
         raise Erro('cancelado')
+    _avrdude(porta, '-Uflash:w:' + hexp + ':i', sim)
+    if not sim:
+        log('gravado e verificado pelo avrdude.')
+
+
+def escolher_porta(porta=None):
+    if porta:
+        return porta
+    ps = portas()
+    if not ps:
+        raise Erro('nenhuma porta serial (/dev/ttyACM*, /dev/ttyUSB*) — a placa está ligada na USB?')
+    for n, (p, nome) in enumerate(ps, 1):
+        log(f'  [{n}] {p}  {nome}')
+    esc = input('porta (número): ').strip()
+    if not esc.isdigit() or not 1 <= int(esc) <= len(ps):
+        raise Erro('cancelado')
+    return ps[int(esc) - 1][0]
+
+
+def _avrdude(porta, operacao, sim=False):
     exe, conf = avrdude()
-    cmd = [exe, '-v', '-patmega2560', '-C', conf, '-cwiring', '-b115200', '-P', porta, '-D',
-           '-Uflash:w:' + hexp + ':i']
+    cmd = [exe, '-v', '-patmega2560', '-C', conf, '-c' + PROGRAMADOR, '-b115200', '-P', porta, '-D',
+           operacao]
     log(' '.join(shlex.quote(c) for c in cmd))
     if sim:
-        log('(--simular: não gravou)')
+        log('(--simular: não executou)')
         return
     rc = subprocess.run(cmd).returncode
     if rc != 0:
         raise Erro(f'avrdude falhou ({rc}). A placa continua com o bootloader; dá pra tentar de novo.')
-    log('gravado e verificado pelo avrdude.')
+
+
+# ------------------------------------------------------------------- EEPROM
+# A EEPROM (4 KB) guarda a tune (páginas de configuração) e as tabelas de
+# calibração de CLT/IAT/O2, que não vão no .msq. Gravar firmware não mexe nela
+# (-D, e o bootloader do Mega não apaga EEPROM). Tudo 0xFF = chip novo: a
+# 202501 detecta (pinMapping 255 -> resetConfigPages + layout v0.4) e o
+# TunerStudio manda a tune inteira de novo.
+#
+# Não dá pra usar o avrdude (-U eeprom): no stk500boot.c do Mega a escrita de
+# EEPROM usa address>>1 e a leitura usa address sem dividir, então toda
+# leitura depois do primeiro LOAD_ADDRESS sai do endereço dobrado (o
+# emulador em sim/ reproduz). Em vez disso grava-se eeprom_tool/ (mini
+# firmware que manda a EEPROM pela serial e apaga sob comando, sem tocar em
+# pino nenhum) e depois a Speeduino de volta.
+EEPROM_DIR = os.path.join(FW, 'eeprom')
+EEPROM_TAM = 4096
+EEPROM_TOOL = os.path.join(FW, 'eeprom_tool')
+
+
+def _eeprom_tool_hex():
+    hexp = os.path.join(EEPROM_TOOL, '.pio', 'build', 'megaatmega2560', 'firmware.hex')
+    fonte = os.path.join(EEPROM_TOOL, 'src', 'main.cpp')
+    if not os.path.exists(hexp) or os.path.getmtime(hexp) < os.path.getmtime(fonte):
+        log('compilando eeprom_tool...')
+        _pio(EEPROM_TOOL, 'megaatmega2560', '')
+    return hexp
+
+
+def _serial(porta):
+    """Abre a porta crua a 115200. Abrir liga o DTR, que reseta o Mega."""
+    import termios
+    fd = os.open(porta, os.O_RDWR | os.O_NOCTTY)
+    a = termios.tcgetattr(fd)
+    a[0] = 0                                                          # iflag
+    a[1] = 0                                                          # oflag
+    a[2] = termios.CS8 | termios.CREAD | termios.CLOCAL | termios.HUPCL
+    a[3] = 0                                                          # lflag
+    a[4] = a[5] = termios.B115200
+    a[6][termios.VMIN], a[6][termios.VTIME] = 0, 1                    # 0,1 s
+    termios.tcsetattr(fd, termios.TCSANOW, a)
+    termios.tcflush(fd, termios.TCIOFLUSH)
+    return fd
+
+
+class _Linhas:
+    def __init__(self, fd):
+        self.fd, self.buf = fd, b''
+
+    def proxima(self, prazo):
+        import time
+        fim = time.monotonic() + prazo
+        while b'\n' not in self.buf:
+            if time.monotonic() > fim:
+                return None
+            self.buf += os.read(self.fd, 4096)
+        ln, self.buf = self.buf.split(b'\n', 1)
+        return ln.decode('ascii', 'replace').strip()
+
+    def espera(self, inicio, prazo):
+        import time
+        fim = time.monotonic() + prazo
+        while time.monotonic() < fim:
+            ln = self.proxima(fim - time.monotonic())
+            if ln is not None and ln.startswith(inicio):
+                return ln
+        return None
+
+
+def _ler_dump(ls, fd, prazo=8):
+    cab = ls.espera('EEPROM-TOOL 1 ', prazo)
+    if cab is None:                       # placa já estava rodando: pede de novo
+        os.write(fd, b'DUMP\n')
+        cab = ls.espera('EEPROM-TOOL 1 ', prazo)
+    if cab is None:
+        raise Erro('eeprom_tool não respondeu pela serial')
+    tam = int(cab.split()[2])
+    d = bytearray()
+    for a in range(0, tam, 32):
+        ln = ls.proxima(5) or ''
+        if not re.fullmatch(r'[0-9A-F]{4}:[0-9A-F]{64}', ln) or int(ln[:4], 16) != a:
+            raise Erro(f'linha inválida no endereço {a:04X}: {ln[:80]!r}')
+        d += bytes.fromhex(ln[5:])
+    fim = ls.proxima(5) or ''
+    if fim != f'FIM {sum(d) & 0xFFFF}':
+        raise Erro(f'soma não confere ({fim!r}, calculada {sum(d) & 0xFFFF})')
+    return bytes(d)
+
+
+def _salvar_eeprom(d, rotulo):
+    os.makedirs(EEPROM_DIR, exist_ok=True)
+    saida = os.path.join(EEPROM_DIR, f'{dt.datetime.now():%Y-%m-%d_%H.%M.%S}_{rotulo}.bin')
+    open(saida, 'wb').write(d)
+    log(f'EEPROM ({len(d)} bytes, {d.count(0xFF)} em 0xFF) salva em {saida}')
+    return saida
+
+
+def eeprom(acao, porta=None):
+    """acao 'ler': backup da EEPROM em eeprom/<data>_backup.bin.
+    acao 'apagar': backup e depois tudo 0xFF, conferido lendo de volta.
+    Nos dois casos a placa fica com o eeprom_tool: gravar a Speeduino depois."""
+    if acao not in ('ler', 'apagar'):
+        raise Erro(f'ação desconhecida: {acao}')
+    hexp = _eeprom_tool_hex()
+    log('ANTES:')
+    log('  1. Feche o TunerStudio (a porta serial é uma só) e salve o .msq.')
+    log('  2. A Speeduino sai da placa até você gravá-la de novo (./flash): o motor não liga.')
+    if acao == 'apagar':
+        log('  3. A tune e as calibrações de CLT/IAT/O2 saem da EEPROM. Anote as calibrações')
+        log('     (Tools > Calibrate Thermistor Tables / Calibrate AFR Table) antes.')
+    porta = escolher_porta(porta)
+    if input(f'{"apagar" if acao == "apagar" else "ler"} a EEPROM em {porta}? digite "sim": '
+             ).strip().lower() != 'sim':
+        raise Erro('cancelado')
+    _avrdude(porta, '-Uflash:w:' + hexp + ':i')
+    import time
+    time.sleep(1)
+    fd = _serial(porta)
+    try:
+        ls = _Linhas(fd)
+        antes = _ler_dump(ls, fd)
+        backup = _salvar_eeprom(antes, 'backup' if acao == 'ler' else 'antes-de-apagar')
+        if acao == 'apagar':
+            os.write(fd, b'APAGAR\n')
+            if ls.espera('APAGADA', 30) is None:
+                raise Erro('eeprom_tool não confirmou o apagamento')
+            depois = _ler_dump(ls, fd)
+            if depois != b'\xff' * len(depois):
+                raise Erro(f'EEPROM não ficou toda 0xFF ({len(depois) - depois.count(0xFF)} bytes)')
+            log('EEPROM apagada e conferida (toda 0xFF).')
+    finally:
+        os.close(fd)
+    log('Agora grave a Speeduino de volta: ./flash <build> (a do carro está no INVENTARIO.md).')
+    if acao == 'apagar':
+        log('Depois: TunerStudio, File > Open o .msq, grave (Ctrl+B), desligue/ligue a placa e')
+        log('refaça as calibrações (thermistores, AFR, TPS). Confira MAP = baro com o motor parado.')
+    return backup
 
 
 # ---------------------------------------------------------------- inventário
@@ -632,6 +784,8 @@ def main():
     p = sub.add_parser('builds')
     p = sub.add_parser('flash'); p.add_argument('alvo', nargs='?')
     p.add_argument('--porta'); p.add_argument('--simular', action='store_true')
+    p = sub.add_parser('eeprom'); p.add_argument('acao', choices=['ler', 'apagar'])
+    p.add_argument('--porta')
     p = sub.add_parser('rebase'); p.add_argument('nova_tag'); p.add_argument('--de')
     p = sub.add_parser('inventario')
     p.add_argument('acao', nargs='?', choices=['registrar'])
@@ -678,6 +832,8 @@ def main():
                     input('registrar no INVENTARIO.md? [s/N] ').strip().lower() == 's':
                 registrar(input('carro: ').strip(), input('versão da placa (ex.: v0.4.4d SMD): ').strip(), alvo,
                           input('obs: ').strip())
+        elif a.cmd == 'eeprom':
+            eeprom(a.acao, a.porta)
         elif a.cmd == 'rebase':
             r = rebase(a.nova_tag, a.de)
             log(json.dumps(r, indent=2, ensure_ascii=False))

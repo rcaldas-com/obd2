@@ -79,6 +79,17 @@ oficial (`speeduino.com/fw/bin/202501.7.hex`) — atmelavr 5.3.0, avr-gcc 7.3.0.
   testado contra o mesmo emulador — os dois deixam na flash exatamente a imagem do `.hex`.
   **Ainda não gravado numa placa de verdade pelo navegador**: primeira vez, numa placa de bancada.
 
+## EEPROM (backup e apagar)
+
+`./fw.py eeprom ler` faz backup da EEPROM em `eeprom/<data>_backup.bin`; `./fw.py eeprom apagar` faz o
+backup e deixa tudo 0xFF (chip novo: a 202501 reinicia as páginas com layout v0.4 e o TunerStudio manda
+a tune de novo; as tabelas de calibração CLT/IAT/O2 têm que ser refeitas). Não dá pelo avrdude: o
+`stk500boot.c` do Mega lê EEPROM do endereço errado depois do primeiro bloco. Então os dois comandos
+gravam o `eeprom_tool/` (mini firmware que manda a EEPROM pela serial com soma de conferência e apaga sob
+comando, sem tocar em pino) e **a Speeduino tem que ser gravada de volta depois** (`./flash`).
+Testado no simavr (env `sim` do `eeprom_tool`) e usado na placa do Omega 2.2 em 2026-12-12 (backup +
+apagar + regravação da Speeduino).
+
 ## Rebase pra versão nova
 
 `./rebase <tag>`: `git fetch --tags upstream`, cria `base/<tag>` aplicando os patches do último

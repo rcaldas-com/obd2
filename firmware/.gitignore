@@ -4,3 +4,6 @@
 /.pio-core/
 /.work/
 __pycache__/
+# Backups de EEPROM das placas (fw.py eeprom) e build do eeprom_tool.
+/eeprom/
+/eeprom_tool/.pio/

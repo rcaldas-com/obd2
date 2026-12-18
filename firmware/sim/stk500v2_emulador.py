@@ -10,13 +10,19 @@ gravação sem placa:
     frente, 256 bytes por comando, começando em 0) e não a página do
     endereço escrito — gravar fora de ordem ou pulando página corrompe,
     igual na placa;
-  - leitura/escrita/assinatura (1E 98 01), LEAVE_PROGMODE encerra.
+  - leitura/escrita/assinatura (1E 98 01), LEAVE_PROGMODE encerra;
+  - EEPROM com o mesmo defeito do original: escrita em address>>1, leitura
+    em address (sem dividir) — leitura depois de um LOAD_ADDRESS diferente
+    de 0 sai do endereço dobrado. Por isso o fw.py não usa avrdude pra
+    EEPROM (usa eeprom_tool/).
 
 Uso:
     stk500v2_emulador.py --pty      cria um pseudo-terminal e imprime o
                                     caminho (pro avrdude -P), fica até sair
     stk500v2_emulador.py --stdio    fala por stdin/stdout (pro teste do JS)
     ... --dump saida.bin            ao sair (LEAVE_PROGMODE), grava a flash
+    ... --eeprom eeprom.bin         EEPROM persistente: lê ao iniciar (se
+                                    existir) e grava ao sair
 """
 
 import argparse
@@ -185,8 +191,12 @@ def main():
     g.add_argument('--pty', action='store_true')
     g.add_argument('--stdio', action='store_true')
     ap.add_argument('--dump')
+    ap.add_argument('--eeprom')
     a = ap.parse_args()
     bl = Bootloader()
+    if a.eeprom and os.path.exists(a.eeprom):
+        d = open(a.eeprom, 'rb').read()
+        bl.eeprom[:len(d)] = d
     if a.pty:
         import pty
         import tty
@@ -198,6 +208,8 @@ def main():
         roda(sys.stdin.fileno(), sys.stdout.fileno(), bl)
     if a.dump:
         open(a.dump, 'wb').write(bl.flash[:APP_END])
+    if a.eeprom:
+        open(a.eeprom, 'wb').write(bl.eeprom)
     print(f'emulador: saiu (LEAVE={bl.leave}), {bl.paginas_escritas} páginas escritas',
           file=sys.stderr, flush=True)
 
