@@ -140,6 +140,22 @@ precisar de port à mão quando sair uma versão com essa reorganização.
    o log já registra quanto foi aplicado. Depende de MAP e baro coerentes: sensor de baro separado,
    ou baro lido pelo MAP na partida — com MAP descalibrado a razão sai errada. Sem a opção o
    `.hex` é byte a byte o mesmo de antes; com ela, +260 bytes de flash, RAM igual.
+5. **`BT_AT_CONFIG`** (ligada no `base/`): configurar o HC-05/HC-06 do slot da v0.4 pela USB,
+   sem conversor USB-serial — tela de firmware do efi, seção "Bluetooth do slot"
+   (`js/btConfig.js`). No slot J2 da v0.4.4d o módulo fica na **Serial0** (TXD→D0, RXD←D1 por
+   divisor) e o EN/KEY do HC-05 no **D3**. Comando novo **`'Y'`** (protocolo novo, envelope com
+   CRC): uma troca AT por comando — põe a Serial0 na velocidade pedida, sobe o KEY se pedido,
+   manda o texto, junta a resposta (até o tempo máximo ou 150 ms de silêncio) e volta a 115200.
+   Formato e códigos de status no cabeçalho de `speeduino/bt_at.h`. Quem decide o que mandar
+   (detecção HC-05 × HC-06, sequência, CR/LF ou não) é o navegador, então módulo novo não exige
+   firmware novo. Recusa com motor girando (bloqueia o laço por até ~6 s), se o comando não veio
+   pela Serial0, com tooth/composite logger ligado, e mexer no KEY só na v0.4 (`pinMapping` 3)
+   com o D3 livre (sem VVT2). Durante a troca o que vai pro módulo também chega no PC como lixo;
+   o navegador acha o quadro da resposta pelo CRC. A implementação fica **no próprio `bt_at.h`**,
+   incluído só pelo `comms.cpp`: um `.cpp` a mais, mesmo vazio, muda o `.hex` (ordem da ligação
+   com LTO). Sem a opção o `.hex` é byte a byte o mesmo; com ela, +2,5 KB de flash e +20 B de RAM.
+   Teste do parse no PC: `rcaldas/test/bt_at_test.cpp` (comando no cabeçalho). **Ainda sem teste
+   na bancada** (mini AT do HC-05 com KEY alto, reset de volta ao modo de dados).
 
 ### Testes unitários do oficial
 
