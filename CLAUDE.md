@@ -26,7 +26,7 @@ enquanto se sobe o ponto na Speeduino.
 **Firmware da Speeduino é modificado**, não é o oficial: build 202501.7 com
 6 saídas de ignição (o carro usa Wasted COP). O que está gravado hoje saiu da
 cópia manual `~/docs/speeduino/speeduino-202501.7_6ign`; desde 2026-11-29 o
-controle é `firmware/` (branch `car/omega36-v6`, ver `firmware/README.md` e
+controle é `firmware/` (branch `car/omega36-v03`, ver `firmware/README.md` e
 `firmware/INVENTARIO.md`). A assinatura serial continua `"speeduino 202501"`,
 que é o que `SpeeduinoManager.verifySignature()` espera — o `build` do
 `firmware/` recusa build cuja assinatura não bata com a do `.ini`.
