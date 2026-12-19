@@ -23,7 +23,7 @@ cd firmware
 ./fw.py versoes                    # oficiais (speeduino.com) x o que tem aqui
 ./fetch_release 202501.7           # .hex/.ini oficiais -> releases/202501.7/
 ./fw.py branches                   # base/* e car/* com carro, placa, opções, patches
-./build car/omega36-v6             # -> builds/<data>_car-omega36-v6_<commit>/
+./build car/omega36-v03            # -> builds/<data>_car-omega36-v03_<commit>/
 ./flash                            # escolhe build, lista portas, confirma, grava (avrdude)
 ./fw.py inventario registrar --carro "Omega 2.2" --placa "v0.4.4d SMD" --build <id>
 ./rebase 202501.8                  # quando sair versão nova (ver abaixo)
@@ -45,7 +45,7 @@ registrar passam pelo container `efi-fw`;
   (tag, ambiente `megaatmega2560`, opções ligadas em todas as builds — passadas por
   `PLATFORMIO_BUILD_FLAGS`, sem tocar no `platformio.ini` oficial).
 - `car/<carro>` = `base/` + mudanças do carro + `rcaldas/car.conf` (carro, placa, layout de placa
-  que a tune tem que usar, `EXTRA_FLAGS` somadas às do `base.conf`). Hoje: `car/omega36-v6`
+  que a tune tem que usar, `EXTRA_FLAGS` somadas às do `base.conf`). Hoje: `car/omega36-v03`
   (IGN5/IGN6 em D11/D12 da v0.3) e `car/omega22-v04` — este sem código próprio (60-2, centelha
   perdida e passo de 4 fios são tune, conferido em `~/docs/tuner/Omega_2.2_0.4`), só liga
   `BARO_LOAD_WEIGHT` no `EXTRA_FLAGS`; o branch existe pra ter onde pôr opção/mudança do carro e
