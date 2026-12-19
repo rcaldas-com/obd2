@@ -179,6 +179,10 @@ indicador "REC" nas telas.
 
 **O log é hoje pra corrigir VE, não ponto** (ponto é ao vivo — ver a tela
 acima; o log já teve `Advance _Current`/`Advance_OBD2`, foram removidas).
+Em 12/2026 o `Advance _Current` voltou no log do efi (só lá; o
+`MslLogger.java` do lambda_android segue sem): é o avanço que a Speeduino
+comanda, registrado como referência junto com a mistura — não é o recuo da
+ECU original pelo OBD2, que continua só ao vivo.
 Colunas atuais, todas da Speeduino exceto Lambda/Lambda2 (que só o ELM327 tem,
 sondas na injeção original). Nomes batidos contra um log `.msl` exportado
 direto do TunerStudio (sem o nosso app, carro só com Speeduino) em
@@ -189,6 +193,13 @@ nome padrão do TunerStudio, pra deixar os dois tipos de log comparáveis:
 `Time, RPM, MAP, TPS, CLT, IAT, Baro Pressure, Gbaro, VE _Current, Gammae,
 Lambda Target, Lambda, Lambda2, Ethanol, rpm/s, MAPdot, TPS DOT, DFCO,
 Engine, Accel Enrich`
+
+No efi, depois dessas: `IAC value, Gair, Gwarm, Gego, PW, Battery V, Sync
+Loss #, Advance _Current` (sempre no fim, pra não mudar a posição das que
+já existem; nomes conferidos num `.msl` real do TunerStudio do Omega 2.2).
+Pra análise de mistura por célula e teste do `BARO_LOAD_WEIGHT`:
+Gair/Gwarm/Gego separam as parcelas do Gammae, PW e Battery V conferem o
+combustível comandado, Sync Loss # mostra falha de rotação.
 
 - **Lambda2 é exceção**: não existe em log padrão do TunerStudio, é
   específico deste carro (sonda 1 com defeito, lambda2 é a boa).
