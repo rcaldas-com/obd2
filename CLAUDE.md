@@ -203,6 +203,10 @@ combustível comandado, Sync Loss # mostra falha de rotação.
 
 - **Lambda2 é exceção**: não existe em log padrão do TunerStudio, é
   específico deste carro (sonda 1 com defeito, lambda2 é a boa).
+  No efi (12/2026) a coluna só entra no arquivo se a 2ª sonda do OBD2
+  estiver lendo quando o log começa: coluna vazia travava leitor de análise
+  e o `ve_filter.py` escolhe `Lambda2` como referência só por ela existir —
+  no Omega 2.2 (sem OBD2) pegaria a coluna vazia.
 - **VE _Current**, não VE1/VE2: é a VE realmente usada no cálculo do PW, as
   outras são só a leitura crua da tabela.
 - **Lambda Target**, não AFR: AFR não é comparável entre etanol/gasolina;
