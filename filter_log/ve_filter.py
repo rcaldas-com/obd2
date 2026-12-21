@@ -153,10 +153,17 @@ def coluna_lambda(dados, forcada=None):
     """Qual coluna é a sonda de referência. 'Lambda2' só existe no log do
     nosso app no Omega 3.6, onde a sonda 1 ('Lambda') tem defeito: lê ~5%
     mais pobre e nem acusa o ar livre do DFCO. Log padrão do TS só tem
-    'Lambda' (a sonda da Speeduino), e aí é ela."""
+    'Lambda' (a sonda da Speeduino), e aí é ela. Lambda2 só se a coluna
+    tiver leitura de verdade: o efi chegou a gravar a coluna vazia (até
+    12/2026) no Omega 2.2, que não tem OBD2."""
     if forcada:
         return forcada
-    return 'Lambda2' if dados and 'Lambda2' in dados[0] else 'Lambda'
+    if dados and 'Lambda2' in dados[0]:
+        amostra = dados[::max(1, len(dados) // 500)]
+        ok = sum(1 for r in amostra if num(r.get('Lambda2')) not in (None, 0))
+        if ok > 0.5 * len(amostra):
+            return 'Lambda2'
+    return 'Lambda'
 
 
 def preparar(dados, col_lambda='Lambda'):

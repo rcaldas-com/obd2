@@ -200,13 +200,19 @@ já existem; nomes conferidos num `.msl` real do TunerStudio do Omega 2.2).
 Pra análise de mistura por célula e teste do `BARO_LOAD_WEIGHT`:
 Gair/Gwarm/Gego separam as parcelas do Gammae, PW e Battery V conferem o
 combustível comandado, Sync Loss # mostra falha de rotação.
+Desde 21/12, no fim: `Wheel Speed (kph), Gear` (só com VSS na tune; marcam
+engarrafamento, parada e estrada para o `estado_termico.py`) e `Fuel Temp,
+GfuelTemp` (só com flex ligado: temperatura da gasolina do sensor
+Continental, para testar a teoria da gasolina quente direto).
 
 - **Lambda2 é exceção**: não existe em log padrão do TunerStudio, é
   específico deste carro (sonda 1 com defeito, lambda2 é a boa).
   No efi (12/2026) a coluna só entra no arquivo se a 2ª sonda do OBD2
   estiver lendo quando o log começa: coluna vazia travava leitor de análise
-  e o `ve_filter.py` escolhe `Lambda2` como referência só por ela existir —
-  no Omega 2.2 (sem OBD2) pegaria a coluna vazia.
+  e o `ve_filter.py` escolhia `Lambda2` como referência só por ela existir —
+  no Omega 2.2 (sem OBD2) pegava a coluna vazia. Desde 21/12 ele só escolhe
+  `Lambda2` se mais da metade das linhas tiver leitura (logs antigos do efi
+  com a coluna vazia voltam a usar `Lambda`).
 - **VE _Current**, não VE1/VE2: é a VE realmente usada no cálculo do PW, as
   outras são só a leitura crua da tabela.
 - **Lambda Target**, não AFR: AFR não é comparável entre etanol/gasolina;
@@ -309,7 +315,7 @@ cada coluna renomeada — ver seção de Logs acima).
   tudo (foi o que zerou o log de 2026-10-01). Agora linha sem `Time` sai, e
   `Time` voltando ou com buraco >1s parte o log em trechos independentes
   (janela, assentamento e lambda casado não atravessam a emenda).
-- **Sonda de referência: `Lambda2` quando a coluna existe**, senão `Lambda`
+- **Sonda de referência: `Lambda2` quando a coluna existe e tem leitura**, senão `Lambda`
   (`--lambda` força). Até 2026-11-06 o filtro lia sempre `Lambda`, que no
   log do nosso app (Omega 3.6) é a sonda 1 com defeito: lê ~5% mais pobre que
   a `Lambda2` (mediana +0,03 a +0,056) e nem acusa o ar livre do DFCO (no
@@ -376,6 +382,75 @@ ML já é usado no estágio de *correção* em `ve_map_optimizer.py`, que é ond
 faz sentido). GPS pra qualificar carga (MAP com mesma rotação já é a carga —
 redundante); GPS só teria uso se um dia quiser desconfundir ladeira de MAP
 subindo (item 4 acima), não como substituto de carga.
+
+**`filter_log/estado_termico.py`** (12/2026) — relatório do "estado
+térmico": quanto a mistura fica mais pobre ou mais rica que o normal da
+célula ao longo do dia, por janela de 3 min. A falta é ln(λ × VE) na mesma
+célula de 250 rpm × 4 kPa. λ × VE não muda com edição de VE entre logs, mas
+muda se a tabela de IAT ou a de baro mudar: não misturar logs com essas
+tabelas diferentes. Amostras e atraso da sonda vêm do `preparar`/`avaliar`
+do ve_filter. Os logs entram numa linha do tempo pelo horário do nome do
+arquivo e são comparados com uma "T lenta" (IAT com atraso, um τ para
+esquentar e outro para esfriar), em três políticas para o intervalo entre
+logs: interpolar o IAT, segurar a T lenta parada, recomeçar a cada log.
+Modelo bom é o que prevê o log deixado de fora, não o que ajusta melhor.
+No fim, tradução para o firmware: τ e uma tabela de 6 pontos no formato da
+Fuel Temp Correction. `--saida` grava as janelas em .tsv e cópia dos logs
+com as colunas `T lenta` e `Corr est`, para ver no MegaLogViewer.
+Achados do Omega 2.2 em 19–20/12 (11 logs, 45 janelas):
+- O rpm/s, na mesma célula e no mesmo log, muda a falta só ±0,5%. A
+  "subida pede mais" não é instantânea.
+- O que explica é o excesso T lenta − IAT (+0,54 e −0,53 %/°C, quase iguais
+  e opostos), com τ curto (5 min esquentando, 10 esfriando, recomeçando a
+  cada log). Depois de calor parado (engarrafamento), o ar esfria rápido e o
+  que esquentou parado não: fica até ~6% pobre. Com o ar esquentando, fica
+  um pouco rico. A previsão fora da amostra cai de 3,3% (IAT + baro) para
+  2,6%, mas o resultado depende de 3 logs de um dia só.
+- Não explicado: o pobre que dura mais de 1 h depois do engarrafamento (+5%
+  no início do log seguinte, +2% uma hora depois). Carregar a T lenta de um
+  log para o outro piorou a previsão; pode ser a gasolina do tanque, que o
+  IAT não enxerga.
+- 21/12 (2 logs, 3 h, com paradas de 15 min em lenta de propósito)
+  **derrubou o modelo do excesso**: nas paradas longas ficou pobre (+2 a
+  +5%), onde ele previa rico. Repetiu o que é sólido: depois de
+  engarrafamento fica pobre (+3 a +6%) por 30–60 min com o IAT já baixo, em
+  todas as faixas de PW, da lenta ao PW > 5 ms. Isso descarta o bico quente
+  (tempo de abertura pesaria mais na lenta) e aponta para a gasolina. Também
+  houve trechos ricos só com vácuo (WOT igual): 1º engarrafamento do dia
+  (−3%), as voltas depois da 1ª parada (−2%, contra as voltas iguais depois
+  da 2ª) e a chegada depois de descida (lenta −5%); nenhum modelo térmico
+  explica. Melhor variável única nos 3 dias: IAT com atraso de 10 min subindo
+  e 160 descendo, +0,16 %/°C (validação por blocos de 30 min: 4,1% → 3,6%).
+  Ainda não dá para patch de firmware.
+- Sensor de IAT (21/12): parado em lenta, leva 1,5–2,5 min para começar a
+  subir e depois sobe 1,1–1,4 °C/min sem estabilizar em 15 min; andando,
+  desce com τ de 5,5–6 min depois de engarrafamento curto e 11,5 min depois
+  do pesado. O τ muda com o tamanho do calor acumulado, então é calor
+  guardado na caixa do filtro e no cofre, não atraso do sensor. O
+  `ADCFILTER_IAT` (90, lido a 4 Hz) dá ~0,25 s e não tem nada a ver.
+- O VSS está configurado na tune (5456 pulsos/km). Até 21/12 o log do efi
+  não gravava a velocidade (engarrafamento só pela lenta); desde então grava
+  `Wheel Speed (kph)` e `Gear`, e o `estado_termico.py` usa o VSS para o
+  "parado" e mostra km/h e % parado por janela.
+- Voltas iguais no mesmo percurso (21/12), 1ª volta com ar ~12 °C mais
+  quente que a 2ª: diferença zero em 3 de 4 comparações (sessão 2, metades
+  da estrada pós-engarrafamento, metades do log 2). Só a 1ª volta depois da
+  1ª parada saiu rica (−2,8%, com vácuo; WOT igual). Dentro de blocos de 15–30
+  min o IAT pede −0,06 a −0,10 %/°C além da tabela, intervalo cruzando zero:
+  **a tabela de IAT atual (−0,1 %/°C) está dentro do que dá para medir entre
+  26 e 66 °C**; abaixo e acima disso não há dado.
+- No firmware, a tabela Fuel Temp Correction só vale com flex ligado, e o
+  sensor de flex calcula `fuelTemp` pela largura do pulso (`timers.cpp`,
+  `sensors.cpp:flexPulse` mede o tempo em nível baixo; fórmula GM/Continental
+  1 ms = −40 °C, 5 ms = 125 °C). O sensor do carro, **06K907811B**, é o
+  Continental A2C53390019 (VW/Audi), da mesma família do GM: 50–150 Hz para o
+  etanol e largura do pulso para a temperatura. Ou seja, a Speeduino já lê a
+  temperatura da gasolina sem patch nenhum — conferir na 1ª partida fria se
+  `Fuel Temp` ≈ ambiente (há tabela de rusEFI com a largura caindo com a
+  temperatura; se vier invertido, é polaridade). Na v0.4 o flex entra no D2
+  (o VSS no D20, o KEY do HC-05 no D3: sem conflito). O efi grava
+  `Fuel Temp`/`GfuelTemp` com o flex ligado, e o `estado_termico.py` compara
+  a gasolina medida com a T lenta quando houver 4 logs com a coluna.
 
 **Pendente, próximo passo natural**: pausar/retomar gravação da tela
 principal (não só start/stop em Configurações) — deixa o usuário pausar em
