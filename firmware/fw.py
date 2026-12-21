@@ -509,8 +509,11 @@ def enviar(pid, url=None):
         raise Erro('defina EFI_PUBLISH_TOKEN (o mesmo do car app)')
     url = url or os.environ.get('EFI_PUBLISH_URL') or URL_PUBLICAR
     corpo = json.dumps(pacote_envio(pid)).encode()
+    # User-Agent próprio: a Cloudflare barra o padrão "Python-urllib/x.y"
+    # (erro 1010, 403 antes de chegar no car app).
     req = urllib.request.Request(url, data=corpo, method='POST', headers={
-        'Content-Type': 'application/json', 'Authorization': f'Bearer {token}'})
+        'Content-Type': 'application/json', 'Authorization': f'Bearer {token}',
+        'User-Agent': 'fw.py-enviar/1'})
     log(f'enviando {pid} pra {url} ({len(corpo) // 1024} kB)…')
     try:
         with urllib.request.urlopen(req, timeout=120) as r:
