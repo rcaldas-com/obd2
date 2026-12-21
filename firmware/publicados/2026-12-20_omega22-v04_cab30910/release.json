@@ -1,0 +1,123 @@
+{
+  "id": "2026-12-20_omega22-v04_cab30910",
+  "data": "2026-12-20",
+  "perfil": "omega22-v04",
+  "branch": "car/omega22-v04",
+  "commit": "cab3091079f973c4d5bf7e1f942de1d05de34a8f",
+  "base_tag": "202501.7",
+  "describe": "202501.7-8-gcab30910",
+  "carro": "Omega 2.2",
+  "placa": "Speeduino v0.4 (v0.4.4d SMD ou v0.4.3d THT)",
+  "pin_layout": "v0.4",
+  "notas_perfil": "Roda 60-2, centelha perdida, motor de passo de 4 fios. Sem mudança de código própria: usa os patches comuns (homing do passo, falha em todo dente) e liga BARO_LOAD_WEIGHT (correção baro ponderada pela carga; baroFuelTable calibrada para carga leve).",
+  "notas": "Primeira publicação do gravador online",
+  "pio_env": "megaatmega2560",
+  "assinatura": "speeduino 202501",
+  "fixas": [
+    "MISSING_TOOTH_ALWAYS_CHECK_GAP"
+  ],
+  "opcoes": [
+    {
+      "flag": "BARO_LOAD_WEIGHT",
+      "nome": "Correção barométrica ponderada pela carga",
+      "descricao": "Aplica a tabela de correção barométrica inteira em carga leve e só uma fração perto de plena carga.",
+      "aviso": "A tabela de baro da tune precisa estar calibrada para carga leve. Ligar ou desligar muda a mistura em altitude.",
+      "placas": [],
+      "requer": [],
+      "padrao": true
+    },
+    {
+      "flag": "BT_AT_CONFIG",
+      "nome": "Configurar o Bluetooth do slot pela USB",
+      "descricao": "Permite configurar nome, PIN e velocidade do HC-05/HC-06 encaixado na placa pelo efi, sem conversor USB-serial.",
+      "aviso": "",
+      "placas": [
+        "v0.4"
+      ],
+      "requer": [],
+      "padrao": true
+    }
+  ],
+  "fixas_info": [
+    {
+      "flag": "MISSING_TOOTH_ALWAYS_CHECK_GAP",
+      "nome": "Procurar a falha da roda fônica em todo dente",
+      "descricao": "Acima de 2000 rpm confere a falha em todo dente e ressincroniza na hora se a contagem se perder, em vez de seguir com o ponto errado até a próxima volta.",
+      "aviso": "",
+      "placas": [],
+      "requer": []
+    }
+  ],
+  "patches": [
+    "48aa1e2b fix: homing do motor de passo também no modo Stepper Closed+Open loop",
+    "d91dba98 feat: opção MISSING_TOOTH_ALWAYS_CHECK_GAP no decoder de dente faltante",
+    "b1a2d92a feat: opção MISSING_TOOTH_SYNC_LOSS_ON_OVERCOUNT (desligada nas builds)",
+    "18f45fa5 build: metadados do base/202501.7 (tag, ambiente, opções ligadas)",
+    "e946846a feat: opção BARO_LOAD_WEIGHT, correção barométrica ponderada pela carga",
+    "dc3a2858 feat: opção BT_AT_CONFIG, configurar o Bluetooth do slot da v0.4 pela USB",
+    "c1f20feb build: metadados do carro Omega 2.2",
+    "cab30910 build: Omega 2.2 liga BARO_LOAD_WEIGHT"
+  ],
+  "variantes": [
+    {
+      "ligadas": [],
+      "flags": [
+        "MISSING_TOOTH_ALWAYS_CHECK_GAP"
+      ],
+      "arquivo": "v01.hex",
+      "sha256": "39645f0d7a2b664821b66da0e43b723abf529da9a664c2e63d3f908d4ac987a2",
+      "uso": {
+        "RAM": "92.8% (used 7599 bytes from 8192 bytes)",
+        "Flash": "88.7% (used 225360 bytes from 253952 bytes)"
+      }
+    },
+    {
+      "ligadas": [
+        "BARO_LOAD_WEIGHT"
+      ],
+      "flags": [
+        "MISSING_TOOTH_ALWAYS_CHECK_GAP",
+        "BARO_LOAD_WEIGHT"
+      ],
+      "arquivo": "v02.hex",
+      "sha256": "9ec8ff747af422b22b34f1bc7661b940cad739aa8d3643b523ba92acbd7fe9b1",
+      "uso": {
+        "RAM": "92.8% (used 7599 bytes from 8192 bytes)",
+        "Flash": "88.8% (used 225620 bytes from 253952 bytes)"
+      }
+    },
+    {
+      "ligadas": [
+        "BT_AT_CONFIG"
+      ],
+      "flags": [
+        "MISSING_TOOTH_ALWAYS_CHECK_GAP",
+        "BT_AT_CONFIG"
+      ],
+      "arquivo": "v03.hex",
+      "sha256": "43a020b50ba3237d85a0ce6819dab6e185996bd77b16178f3d1769d394be1d02",
+      "uso": {
+        "RAM": "93.0% (used 7619 bytes from 8192 bytes)",
+        "Flash": "89.7% (used 227888 bytes from 253952 bytes)"
+      }
+    },
+    {
+      "ligadas": [
+        "BARO_LOAD_WEIGHT",
+        "BT_AT_CONFIG"
+      ],
+      "flags": [
+        "MISSING_TOOTH_ALWAYS_CHECK_GAP",
+        "BARO_LOAD_WEIGHT",
+        "BT_AT_CONFIG"
+      ],
+      "arquivo": "v04.hex",
+      "sha256": "923fedff96404b227ad2b1c356f39733fcca022d283b50b3aab3fada6f6ffb37",
+      "uso": {
+        "RAM": "93.0% (used 7619 bytes from 8192 bytes)",
+        "Flash": "89.8% (used 228152 bytes from 253952 bytes)"
+      }
+    }
+  ],
+  "ini_sha256": "86b60fc11541da7c99ac5addcf109cccd915b7ed6c8c2e5809c9bade02911764"
+}

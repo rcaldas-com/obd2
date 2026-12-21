@@ -102,6 +102,32 @@ Testado: contra `202501-fixes` (futura 202501.8) aplica tudo limpo; contra o mas
 reconhecido como já corrigido e o patch do decoder conflita (arquivo mudou de lugar) — vai
 precisar de port à mão quando sair uma versão com essa reorganização.
 
+## Gravador online (efi + car app)
+
+O dono do carro grava pelo efi.rcaldas.com (`gravar.html`) o firmware homologado do carro, ligando
+ou desligando só as opções que o admin liberou em car.rcaldas.com/dashboard/efi. Compilar continua
+só aqui: a publicação já leva **todas as combinações** das opções que podem variar.
+
+    ./fw.py publicar car/omega22-v04 --variar BARO_LOAD_WEIGHT,BT_AT_CONFIG --notas "..."
+    ./fw.py publicados
+    EFI_PUBLISH_TOKEN=... ./fw.py enviar <id>        # (EFI_PUBLISH_URL p/ outro destino, ex.: dev)
+
+- `publicar`: worktree limpo do commit, as flags do `base.conf`/`car.conf` que não variam ficam
+  fixas, e cada combinação das `--variar` (no máximo 5 = 32 compilações de ~7 s) vira um
+  `publicados/<data>_<perfil>_<commit>/vNN.hex`, com `release.json` (opções com nome, descrição,
+  aviso e padrão = se a flag está ligada no conf do carro; sha256 e uso de cada variante) e o
+  `speeduino.ini`. Combinação com opção ligada sem a que ela `requer` não é compilada. Tag
+  `pub/<id>` no commit (vai no `fw.py push`). A variante com as flags do conf é byte a byte a
+  build normal do mesmo commit (conferido: `923fedff…` nas duas).
+- **`opcoes.json`** é o catálogo: só flag que está nele pode variar; o texto aparece pro admin e pro
+  dono do carro. Opção nova de patch → entrada nova aqui (`placas` = `pin_layout` em que faz
+  sentido; `requer` = flags que precisam vir junto).
+- `enviar` manda pro car app (`POST /api/efi/releases`, token `EFI_PUBLISH_TOKEN` igual ao do car).
+  Chega como **rascunho**; publicar e configurar cada carro é no admin. Reenviar o mesmo id é
+  recusado (409).
+- Gravou pelo site → vira manutenção do carro no car app. O INVENTARIO.md continua sendo o registro
+  daqui (gravações pela linha de comando/tela de dev).
+
 ## Patches comuns (base/202501.7)
 
 1. **Homing do motor de passo no modo Stepper Closed+Open loop** ao passar de USB pra 12 V

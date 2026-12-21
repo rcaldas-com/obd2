@@ -12,7 +12,11 @@ patches, build, gravação e inventário de qual firmware está em qual carro.
                                       (via eeprom_tool/; depois gravar a Speeduino de novo)
     fw.py rebase <nova_tag>            leva base/* e car/* pra uma tag nova
     fw.py inventario [registrar ...]   mostra / registra no INVENTARIO.md
-    fw.py push                         manda base/*, car/*, archive/* e tags build/* pro origin
+    fw.py push                         manda base/*, car/*, archive/* e tags build/*, pub/* pro origin
+    fw.py publicar <car/...> --variar A,B   compila todas as combinações das opções
+                                      liberadas -> publicados/<id>/ (gravador online)
+    fw.py publicados                   lista as publicações locais
+    fw.py enviar <id>                  manda uma publicação pro car app (EFI_PUBLISH_URL/TOKEN)
 
 O clone do firmware fica em speeduino/ (repo próprio, remote "upstream" =
 github.com/speeduino/speeduino). Só o `pio run` roda em container (imagem
@@ -34,12 +38,17 @@ import shlex
 import shutil
 import subprocess
 import sys
+import urllib.error
 import urllib.request
 
 FW = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.join(FW, 'speeduino')
 WORK = os.path.join(FW, '.work')
 BUILDS = os.path.join(FW, 'builds')
+PUBLICADOS = os.path.join(FW, 'publicados')
+OPCOES = os.path.join(FW, 'opcoes.json')
+MAX_VARIAR = 5  # 2^5 = 32 compilações de ~1 min — mais que isso não é opção, é outro perfil
+URL_PUBLICAR = 'https://car.rcaldas.com/api/efi/releases'
 RELEASES = os.path.join(FW, 'releases')
 PIO_CORE = os.path.join(FW, '.pio-core')
 INVENTARIO = os.path.join(FW, 'INVENTARIO.md')
@@ -346,6 +355,170 @@ def render_build_md(i):
                f'- `firmware.hex` — sha256 `{i["hex_sha256"]}`',
                f'- `speeduino.ini` — sha256 `{i["ini_sha256"]}` (reference/speeduino.ini do mesmo commit)', '']
     return '\n'.join(linhas)
+
+
+# ------------------------------------------------------------- publicação
+# Gravador online (efi + car app): o dono do carro escolhe, entre as opções
+# que o admin liberou, quais vão ligadas; o .hex já vem pronto. Compilar fica
+# só aqui no dev: publicar compila TODAS as combinações das opções que vão
+# variar, e o car app guarda cada uma. Ver README, "Gravador online".
+def catalogo_opcoes():
+    try:
+        return {o['flag']: o for o in json.load(open(OPCOES, encoding='utf-8'))['opcoes']}
+    except (OSError, ValueError, KeyError) as e:
+        raise Erro(f'opcoes.json ilegível: {e}')
+
+
+def combinacoes(variar, fixas, catalogo):
+    """Conjuntos de flags ligadas (entre as que variam) a compilar, na ordem
+    de bits. Pula combinação que deixa uma opção ligada sem o que ela requer
+    (contando as fixas)."""
+    out = []
+    for n in range(1 << len(variar)):
+        ligadas = [f for i, f in enumerate(variar) if n >> i & 1]
+        todas = set(fixas) | set(ligadas)
+        if all(set(catalogo[f].get('requer', [])) <= todas for f in todas if f in catalogo):
+            out.append(ligadas)
+    return out
+
+
+def _flag(x):
+    return x[2:] if x.startswith('-D') else x
+
+
+def publicar(branch, variar, notas=''):
+    """Compila `branch` com cada combinação das opções em `variar` (as demais
+    flags do base.conf/car.conf ficam fixas) e gera publicados/<id>/ com
+    release.json, um .hex por combinação e o speeduino.ini. Marca o commit
+    com pub/<id>. Não envia nada: isso é `enviar`."""
+    catalogo = catalogo_opcoes()
+    variar = [_flag(v) for v in variar if v]
+    if not variar:
+        raise Erro('nada pra variar: --variar FLAG[,FLAG...] (sem opção liberada, use build)')
+    if len(set(variar)) != len(variar):
+        raise Erro('flag repetida em --variar')
+    if len(variar) > MAX_VARIAR:
+        raise Erro(f'no máximo {MAX_VARIAR} opções por publicação (2^{MAX_VARIAR} compilações)')
+    fora = [v for v in variar if v not in catalogo]
+    if fora:
+        raise Erro(f'fora do opcoes.json: {", ".join(fora)}')
+    commit = git('rev-parse', '--verify', f'{branch}^{{commit}}')
+    conf = conf_do_commit(commit)
+    if not branch.startswith('car/') or not conf.get('BASE_TAG'):
+        raise Erro(f'{branch}: publicação é de car/* (perfil de carro com base.conf e car.conf)')
+    env_pio = conf.get('PIO_ENV', 'megaatmega2560')
+    conf_flags = [_flag(x) for x in (conf.get('BUILD_FLAGS', '') + ' ' + conf.get('EXTRA_FLAGS', '')).split()]
+    fixas = [f for f in conf_flags if f not in variar]
+    layout = conf.get('PIN_LAYOUT') or ''
+    for v in variar:
+        placas = catalogo[v].get('placas') or []
+        if placas and layout not in placas:
+            raise Erro(f'{v} é só pra placa {"/".join(placas)}; {branch} usa {layout or "?"}')
+    combos = combinacoes(variar, fixas, catalogo)
+
+    perfil = branch[len('car/'):]
+    curto = commit[:8]
+    data = dt.date.today().isoformat()
+    pid = f'{data}_{perfil}_{curto}'
+    destino = os.path.join(PUBLICADOS, pid)
+    if os.path.exists(destino):
+        raise Erro(f'{destino} já existe (mesmo commit hoje) — apague se quiser refazer')
+    raiz = os.path.join(WORK, f'pub-{pid}')
+    if os.path.exists(raiz):
+        git('worktree', 'remove', '--force', raiz, ok=(0, 128))
+        shutil.rmtree(raiz, ignore_errors=True)
+    os.makedirs(WORK, exist_ok=True)
+    git('worktree', 'add', '--detach', raiz, commit)
+    log(f'publicação {pid}: {branch} @ {curto}; fixas [{" ".join(fixas) or "-"}]; '
+        f'variando [{" ".join(variar)}] = {len(combos)} compilações')
+    try:
+        ini_txt = open(os.path.join(raiz, 'reference', 'speeduino.ini'), encoding='utf-8', errors='replace').read()
+        sig_ini = assinatura_ini(ini_txt)
+        sigs = assinaturas_fonte(raiz)
+        if not sigs or any(x != sig_ini for x in sigs.values()):
+            raise Erro(f'assinatura do firmware não bate com o .ini ({sig_ini}): {sigs}')
+        tmp = destino + '.parcial'
+        shutil.rmtree(tmp, ignore_errors=True)
+        os.makedirs(tmp)
+        variantes = []
+        for n, ligadas in enumerate(combos, 1):
+            flags = fixas + ligadas
+            log(f'[{n}/{len(combos)}] {" ".join(ligadas) or "(nenhuma opção ligada)"}')
+            saida = _pio(raiz, env_pio, ' '.join(f'-D{f}' for f in flags))
+            arq = f'v{n:02d}.hex'
+            shutil.copy2(os.path.join(raiz, '.pio', 'build', env_pio, 'firmware.hex'), os.path.join(tmp, arq))
+            variantes.append({'ligadas': sorted(ligadas), 'flags': flags, 'arquivo': arq,
+                              'sha256': sha256(os.path.join(tmp, arq)),
+                              'uso': dict(re.findall(r'(RAM|Flash):\s+\[.*?\]\s+(.*)', saida))})
+        shutil.copy2(os.path.join(raiz, 'reference', 'speeduino.ini'), os.path.join(tmp, 'speeduino.ini'))
+        tag = conf['BASE_TAG']
+        info = {
+            'id': pid, 'data': data, 'perfil': perfil, 'branch': branch, 'commit': commit, 'base_tag': tag,
+            'describe': git('describe', '--tags', '--match', '[0-9]*', '--always', commit),
+            'carro': conf.get('CARRO'), 'placa': conf.get('PLACA'), 'pin_layout': layout,
+            'notas_perfil': conf.get('NOTAS'), 'notas': notas, 'pio_env': env_pio,
+            'assinatura': sig_ini, 'fixas': fixas,
+            'opcoes': [dict(catalogo[v], padrao=v in conf_flags) for v in variar],
+            'fixas_info': [catalogo[f] for f in fixas if f in catalogo],
+            'patches': git('log', '--reverse', '--format=%h %s', f'{tag}..{commit}').splitlines(),
+            'variantes': variantes,
+            'ini_sha256': sha256(os.path.join(tmp, 'speeduino.ini')),
+        }
+        json.dump(info, open(os.path.join(tmp, 'release.json'), 'w'), indent=2, ensure_ascii=False)
+        os.rename(tmp, destino)
+    finally:
+        git('worktree', 'remove', '--force', raiz, ok=(0, 128))
+    git('tag', '-f', f'pub/{pid}', commit)
+    log(f'ok: {destino} ({len(variantes)} variantes). Enviar pro car app: fw.py enviar {pid}')
+    return info
+
+
+def publicados():
+    out = []
+    for d in sorted(glob.glob(os.path.join(PUBLICADOS, '*', 'release.json')), reverse=True):
+        try:
+            out.append(json.load(open(d, encoding='utf-8')))
+        except (OSError, ValueError):
+            pass
+    return out
+
+
+def pacote_envio(pid):
+    """Corpo do POST pro car app: release.json + cada .hex (gzip, base64)."""
+    import base64
+    import gzip
+    pasta = os.path.join(PUBLICADOS, pid)
+    try:
+        info = json.load(open(os.path.join(pasta, 'release.json'), encoding='utf-8'))
+    except OSError:
+        raise Erro(f'publicação {pid} não existe em {PUBLICADOS}')
+    hexes = {}
+    for v in info['variantes']:
+        dados = open(os.path.join(pasta, v['arquivo']), 'rb').read()
+        if hashlib.sha256(dados).hexdigest() != v['sha256']:
+            raise Erro(f'{v["arquivo"]} não confere com o sha256 do release.json')
+        hexes[v['arquivo']] = base64.b64encode(gzip.compress(dados, mtime=0)).decode()
+    return {'release': info, 'hex': hexes}
+
+
+def enviar(pid, url=None):
+    """Manda a publicação pro car app (rota admin, token EFI_PUBLISH_TOKEN).
+    Repetir é seguro: o car app recusa id que já tem."""
+    token = os.environ.get('EFI_PUBLISH_TOKEN')
+    if not token:
+        raise Erro('defina EFI_PUBLISH_TOKEN (o mesmo do car app)')
+    url = url or os.environ.get('EFI_PUBLISH_URL') or URL_PUBLICAR
+    corpo = json.dumps(pacote_envio(pid)).encode()
+    req = urllib.request.Request(url, data=corpo, method='POST', headers={
+        'Content-Type': 'application/json', 'Authorization': f'Bearer {token}'})
+    log(f'enviando {pid} pra {url} ({len(corpo) // 1024} kB)…')
+    try:
+        with urllib.request.urlopen(req, timeout=120) as r:
+            resp = json.loads(r.read() or b'{}')
+    except urllib.error.HTTPError as e:
+        raise Erro(f'car app recusou ({e.code}): {e.read().decode(errors="replace")[:300]}')
+    log(f'ok: {resp}')
+    return resp
 
 
 def builds():
@@ -763,7 +936,7 @@ def push():
         raise Erro('sem remote origin no clone (git -C firmware/speeduino remote add origin ...)')
     refs = [f'refs/heads/{b}:refs/heads/{b}' for b in
             branches_locais('base/') + branches_locais('car/') + branches_locais('archive/')]
-    tags = {t for t in git('tag', '-l', 'build/*').split()}
+    tags = {t for t in git('tag', '-l', 'build/*').split() + git('tag', '-l', 'pub/*').split()}
     tags |= {conf_do_commit(b).get('BASE_TAG') for b in branches_locais('base/')} - {None}
     refs += [f'refs/tags/{t}:refs/tags/{t}' for t in sorted(tags)]
     # --force-with-lease: rebase reescreve car/*; só sobrescreve no remote se
@@ -794,6 +967,11 @@ def main():
     p.add_argument('--build')
     p.add_argument('--obs', default=''); p.add_argument('--data')
     sub.add_parser('push')
+    p = sub.add_parser('publicar'); p.add_argument('branch')
+    p.add_argument('--variar', required=True, help='flags separadas por vírgula (ver opcoes.json)')
+    p.add_argument('--notas', default='')
+    sub.add_parser('publicados')
+    p = sub.add_parser('enviar'); p.add_argument('id'); p.add_argument('--url')
     a = ap.parse_args()
     try:
         if a.cmd == 'versoes':
@@ -839,6 +1017,14 @@ def main():
             log(json.dumps(r, indent=2, ensure_ascii=False))
         elif a.cmd == 'push':
             push()
+        elif a.cmd == 'publicar':
+            publicar(a.branch, a.variar.split(','), a.notas)
+        elif a.cmd == 'publicados':
+            for r in publicados():
+                ops = ', '.join(o['flag'] for o in r['opcoes'])
+                log(f'{r["id"]}  {r["carro"]}  {len(r["variantes"])} variantes  [{ops}]')
+        elif a.cmd == 'enviar':
+            enviar(a.id, a.url)
         elif a.cmd == 'inventario':
             if a.acao == 'registrar':
                 registrar(a.carro, a.placa, a.build, a.obs, a.data)

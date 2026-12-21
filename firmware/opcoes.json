@@ -1,0 +1,37 @@
+{
+  "_sobre": "Catálogo das opções de compilação dos nossos patches (README, 'Patches comuns'). fw.py publicar só deixa variar flag que está aqui; o texto vai pro car app e aparece pro admin e pro dono do carro no gravador do efi. placas = pin_layout em que a opção faz sentido (vazio = todas); requer = flags que precisam estar ligadas junto (combinação sem elas não é compilada).",
+  "opcoes": [
+    {
+      "flag": "MISSING_TOOTH_ALWAYS_CHECK_GAP",
+      "nome": "Procurar a falha da roda fônica em todo dente",
+      "descricao": "Acima de 2000 rpm confere a falha em todo dente e ressincroniza na hora se a contagem se perder, em vez de seguir com o ponto errado até a próxima volta.",
+      "aviso": "",
+      "placas": [],
+      "requer": []
+    },
+    {
+      "flag": "MISSING_TOOTH_SYNC_LOSS_ON_OVERCOUNT",
+      "nome": "Perda de sincronismo ao passar do número de dentes",
+      "descricao": "Passou do número de dentes sem achar a falha conta como perda de sincronismo, em vez de assumir o dente 1.",
+      "aviso": "Na simulação deu falsa perda de sincronismo em aceleração forte. Deixe desligada salvo teste.",
+      "placas": [],
+      "requer": ["MISSING_TOOTH_ALWAYS_CHECK_GAP"]
+    },
+    {
+      "flag": "BARO_LOAD_WEIGHT",
+      "nome": "Correção barométrica ponderada pela carga",
+      "descricao": "Aplica a tabela de correção barométrica inteira em carga leve e só uma fração perto de plena carga.",
+      "aviso": "A tabela de baro da tune precisa estar calibrada para carga leve. Ligar ou desligar muda a mistura em altitude.",
+      "placas": [],
+      "requer": []
+    },
+    {
+      "flag": "BT_AT_CONFIG",
+      "nome": "Configurar o Bluetooth do slot pela USB",
+      "descricao": "Permite configurar nome, PIN e velocidade do HC-05/HC-06 encaixado na placa pelo efi, sem conversor USB-serial.",
+      "aviso": "",
+      "placas": ["v0.4"],
+      "requer": []
+    }
+  ]
+}
