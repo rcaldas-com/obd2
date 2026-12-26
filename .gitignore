@@ -6,3 +6,5 @@ filter_log/*.msl
 filter_log/*.mlg
 venv
 /app/
+# Pacotes compilados da tune (fw.py tune): dados do carro, refeitos do .msq.
+firmware/tunes/

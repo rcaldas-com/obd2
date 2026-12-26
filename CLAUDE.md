@@ -41,6 +41,15 @@ que é o que `SpeeduinoManager.verifySignature()` espera — o `build` do
 `python3-venv`); a gravação pelo navegador é o `stk500v2.js` do efi. Detalhes,
 decisões e resultado da simulação do decoder no `firmware/README.md`.
 
+**Tune do carro pelo site (12/2026):** `firmware/tune.py` compila o `.msq` do
+TunerStudio nas páginas da ECU (com máscara do que o `.msq` define) e
+`fw.py tune enviar` manda pro car app como base aprovada; o dono ajusta
+ventoinha e corte de giro dentro de limites e grava pelo efi (`tuneWriter.js`:
+backup no servidor, RAM conferida, depois burn). Isso **não** é correção de VE
+(continua manual, abaixo). O `SpeeduinoManager` do efi agora escreve página
+(`readPage`/`writePage`/`burnPage`); o do Android segue só leitura.
+Detalhes no `firmware/README.md`.
+
 ## As três telas (e por que cada uma lê o que lê)
 
 O botão do canto alterna em ciclo: **λ → ponto → informações gerais**. Cada tela

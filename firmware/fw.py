@@ -17,6 +17,9 @@ patches, build, gravação e inventário de qual firmware está em qual carro.
                                       liberadas -> publicados/<id>/ (gravador online)
     fw.py publicados                   lista as publicações locais
     fw.py enviar <id>                  manda uma publicação pro car app (EFI_PUBLISH_URL/TOKEN)
+    fw.py tune compilar <msq>          .msq do TunerStudio -> páginas da ECU (tune.py), pelo
+                                      speeduino.ini da publicação (--release, padrão a última)
+    fw.py tune enviar <carro> <msq>    compila e manda como base aprovada do carro (id do car app)
 
 O clone do firmware fica em speeduino/ (repo próprio, remote "upstream" =
 github.com/speeduino/speeduino). Só o `pio run` roda em container (imagem
@@ -524,6 +527,90 @@ def enviar(pid, url=None):
     return resp
 
 
+# ------------------------------------------------------------------ tune
+TUNES = os.path.join(FW, 'tunes')
+
+
+def _ini_da_publicacao(release):
+    pubs = publicados()
+    if not pubs:
+        raise Erro('nenhuma publicação local (fw.py publicar)')
+    if release is None:
+        release = pubs[0]['id']
+    ini = os.path.join(PUBLICADOS, release, 'speeduino.ini')
+    if not re.fullmatch(r'[\w.\-]+', release) or not os.path.exists(ini):
+        raise Erro(f'publicação {release} sem speeduino.ini em {PUBLICADOS}')
+    return release, ini
+
+
+def tune_compilar(msq, release=None, ini=None, projeto=None, settings=None):
+    """Compila o .msq (tune.py) e salva o pacote em tunes/. Devolve
+    (pacote, resumo, caminho)."""
+    import tune as tunelib
+    if not os.path.exists(msq):
+        raise Erro(f'{msq} não existe')
+    if ini:
+        release = release or None
+    else:
+        release, ini = _ini_da_publicacao(release)
+    if settings is None:
+        pasta = projeto or os.path.dirname(os.path.abspath(msq))
+        settings = tunelib.settings_do_projeto(pasta)
+        if settings is None:
+            raise Erro(f'sem projectCfg/project.properties em {pasta}: passe --projeto <pasta do projeto do '
+                       'TunerStudio> ou --settings CELSIUS,LAMBDA')
+    try:
+        pacote, resumo = tunelib.compilar(msq, ini, settings)
+    except tunelib.ErroTune as e:
+        raise Erro(str(e))
+    pacote['release'] = release
+    os.makedirs(TUNES, exist_ok=True)
+    stem = os.path.splitext(os.path.basename(msq))[0]
+    caminho = os.path.join(TUNES, f'{stem}_{pacote["msq"]["sha256"][:8]}.json')
+    with open(caminho, 'w', encoding='utf-8') as f:
+        json.dump(pacote, f, ensure_ascii=False)
+    log(f'{os.path.basename(msq)} ({pacote["assinatura"]}, gravado {pacote["msq"]["gravado"]})')
+    log(f'  ini: {release or ini} | settings: {"|".join(settings)}')
+    log(f'  {resumo["constantes_usadas"]} constantes; bytes definidos por página: '
+        f'{" ".join(map(str, resumo["bytes_definidos"]))}')
+    if resumo['constantes_sem_valor_no_msq']:
+        log(f'  sem valor no msq (ficam como estão na ECU): {", ".join(resumo["constantes_sem_valor_no_msq"])}')
+    for a in resumo['avisos']:
+        log(f'  AVISO: {a}')
+    for k, v in pacote['ajustes'].items():
+        log(f'  ajuste {k:11s} {v["nome"]}: base {v["base"]:g} {v["unidade"]} '
+            f'(padrão {v["padrao"]["min"]:g}–{v["padrao"]["max"]:g}, absoluto {v["limite"]["min"]:g}–{v["limite"]["max"]:g})')
+    log(f'  pacote: {caminho}')
+    return pacote, resumo, caminho
+
+
+def tune_enviar(carro, msq, release=None, ini=None, projeto=None, settings=None, url=None):
+    """Manda a tune como base aprovada do carro (POST /api/efi/tunes, mesmo
+    token das publicações). Os ajustes do dono que ainda existirem continuam
+    valendo por cima da base nova."""
+    if not re.fullmatch(r'[0-9a-f]{24}', carro or ''):
+        raise Erro('carro = id do carro no car app (24 caracteres hex, está na URL da página do carro)')
+    token = os.environ.get('EFI_PUBLISH_TOKEN')
+    if not token:
+        raise Erro('defina EFI_PUBLISH_TOKEN (o mesmo do car app)')
+    pacote, _, _ = tune_compilar(msq, release, ini, projeto, settings)
+    if not url:
+        url = os.environ.get('EFI_TUNE_URL') or \
+            (os.environ.get('EFI_PUBLISH_URL') or URL_PUBLICAR).rsplit('/releases', 1)[0] + '/tunes'
+    corpo = json.dumps({'carro': carro, 'pacote': pacote}).encode()
+    req = urllib.request.Request(url, data=corpo, method='POST', headers={
+        'Content-Type': 'application/json', 'Authorization': f'Bearer {token}',
+        'User-Agent': 'fw.py-enviar/1'})
+    log(f'enviando pra {url} ({len(corpo) // 1024} kB)…')
+    try:
+        with urllib.request.urlopen(req, timeout=120) as r:
+            resp = json.loads(r.read() or b'{}')
+    except urllib.error.HTTPError as e:
+        raise Erro(f'car app recusou ({e.code}): {e.read().decode(errors="replace")[:300]}')
+    log(f'ok: {resp}')
+    return resp
+
+
 def builds():
     res = []
     for p in sorted(glob.glob(os.path.join(BUILDS, '*', 'build.json')), reverse=True):
@@ -975,6 +1062,13 @@ def main():
     p.add_argument('--notas', default='')
     sub.add_parser('publicados')
     p = sub.add_parser('enviar'); p.add_argument('id'); p.add_argument('--url')
+    p = sub.add_parser('tune'); p.add_argument('acao', choices=['compilar', 'enviar'])
+    p.add_argument('args', nargs='+', help='compilar: <msq> | enviar: <carro> <msq>')
+    p.add_argument('--release', help='publicação cujo speeduino.ini vale (padrão: a última)')
+    p.add_argument('--ini', help='speeduino.ini avulso (em vez da publicação)')
+    p.add_argument('--projeto', help='pasta do projeto do TunerStudio (padrão: a do .msq)')
+    p.add_argument('--settings', help='ecuSettings à mão, ex.: CELSIUS,LAMBDA')
+    p.add_argument('--url')
     a = ap.parse_args()
     try:
         if a.cmd == 'versoes':
@@ -1028,6 +1122,16 @@ def main():
                 log(f'{r["id"]}  {r["carro"]}  {len(r["variantes"])} variantes  [{ops}]')
         elif a.cmd == 'enviar':
             enviar(a.id, a.url)
+        elif a.cmd == 'tune':
+            st = a.settings.split(',') if a.settings else None
+            if a.acao == 'compilar':
+                if len(a.args) != 1:
+                    raise Erro('uso: fw.py tune compilar <msq>')
+                tune_compilar(a.args[0], a.release, a.ini, a.projeto, st)
+            else:
+                if len(a.args) != 2:
+                    raise Erro('uso: fw.py tune enviar <carro> <msq>')
+                tune_enviar(a.args[0], a.args[1], a.release, a.ini, a.projeto, st, a.url)
         elif a.cmd == 'inventario':
             if a.acao == 'registrar':
                 registrar(a.carro, a.placa, a.build, a.obs, a.data)

@@ -128,6 +128,36 @@ só aqui: a publicação já leva **todas as combinações** das opções que po
 - Gravou pelo site → vira manutenção do carro no car app. O INVENTARIO.md continua sendo o registro
   daqui (gravações pela linha de comando/tela de dev).
 
+### Tune do carro (base aprovada + ajustes do dono)
+
+O admin manda a tune aprovada do carro (o `.msq` do projeto do TunerStudio); o dono mexe só em
+alguns itens, dentro de limites, e grava pelo efi. Gravar por lá também desfaz o que tiver sido
+mudado pelo TunerStudio.
+
+    ./fw.py tune compilar ~/docs/tuner/Omega_2.2_0.4/CurrentTune.msq       # confere, salva em tunes/
+    EFI_PUBLISH_TOKEN=... ./fw.py tune enviar <id do carro> <msq>       # base nova do carro
+
+- `tune.py` lê o `[Constants]` do `speeduino.ini` da publicação (`--release`, padrão a última
+  publicada; ou `--ini`), com os `#if` resolvidos pelo `ecuSettings` de
+  `projectCfg/project.properties` do projeto (`--projeto`, padrão a pasta do `.msq`; ou
+  `--settings CELSIUS,LAMBDA,...`), e converte cada valor do `.msq` pro byte da página
+  (`bruto = round(valor/escala − translate)`, expressões de escala avaliadas pelo `[OutputChannels]`).
+  Sai uma **máscara** por página: só os bytes que o `.msq` define são escritos, o resto fica como
+  está na ECU. Conferido: o `.msq` de 12/12 compilado = a EEPROM lida no mesmo dia, 0 bytes
+  diferentes em todas as páginas (o eixo de carga das tabelas fica invertido na EEPROM, na RAM não).
+- `AJUSTES` em `tune.py` é o catálogo do que o dono pode mexer, com limite absoluto (o admin
+  aperta por carro, nunca afrouxa): ventoinha liga (85–105 °C) e histerese (2–8 °C), só com o
+  controle de ventoinha ligado na tune; corte de giro (3000–7000) e corte suave (2500–6900, pelo
+  menos 100 abaixo do corte — `REGRAS`). Item novo = entrada nova aqui.
+- O pacote leva a assinatura do firmware e o sha256 do `.ini`; o car só deixa gravar se o `.ini`
+  for o da versão gravada no carro. Chega como base nova: limites e valores do dono continuam para
+  os itens que ainda existem. Testes: `python3 -m unittest test_tune`.
+- A gravação pelo efi (`tuneWriter.js`): lê tudo, manda backup pro servidor (`efi_tune_backup`, só
+  se algo vai mudar), escreve na RAM só os bytes que mudam e lê de volta, e só então burn das
+  páginas alteradas. Falhou antes do burn → desligar e ligar a ignição volta ao que era.
+  **Ainda não testado numa ECU de verdade** (só com a ECU simulada): primeira vez na bancada, motor
+  desligado, com um `.msq` salvo pelo TunerStudio antes.
+
 ## Patches comuns (base/202501.7)
 
 1. **Homing do motor de passo no modo Stepper Closed+Open loop** ao passar de USB pra 12 V
