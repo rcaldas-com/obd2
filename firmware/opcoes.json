@@ -30,7 +30,7 @@
       "nome": "Configurar o Bluetooth do slot pela USB",
       "descricao": "Permite configurar nome, PIN e velocidade do HC-05/HC-06 encaixado na placa pelo efi, sem conversor USB-serial.",
       "aviso": "",
-      "placas": ["v0.4"],
+      "placas": ["v0.4", "v0.3"],
       "requer": []
     }
   ]

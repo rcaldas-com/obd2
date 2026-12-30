@@ -48,7 +48,7 @@ registrar passam pelo container `efi-fw`;
   que a tune tem que usar, `EXTRA_FLAGS` somadas às do `base.conf`). Hoje: `car/omega36-v03`
   (IGN5/IGN6 em D11/D12 da v0.3) e `car/omega22-v04` — este sem código próprio (60-2, centelha
   perdida e passo de 4 fios são tune, conferido em `~/docs/tuner/Omega_2.2_0.4`), só liga
-  `BARO_LOAD_WEIGHT` no `EXTRA_FLAGS`; o branch existe pra ter onde pôr opção/mudança do carro e
+  `BARO_LOAD_WEIGHT` no `EXTRA_FLAGS` (`car/suprema20-v03` idem, com o layout `v0.3`); o branch existe pra ter onde pôr opção/mudança do carro e
   pra build/inventário saírem com o nome do carro e o layout de placa (`v0.4`) no BUILD.md.
 - Toda build marca o commit com a tag `build/<id>` — continua alcançável depois de rebase.
 - Remote `origin` = `github.com/rcaldas-com/speeduino` (privado). `./fw.py push` manda
@@ -196,17 +196,18 @@ mudado pelo TunerStudio.
    o log já registra quanto foi aplicado. Depende de MAP e baro coerentes: sensor de baro separado,
    ou baro lido pelo MAP na partida — com MAP descalibrado a razão sai errada. Sem a opção o
    `.hex` é byte a byte o mesmo de antes; com ela, +260 bytes de flash, RAM igual.
-5. **`BT_AT_CONFIG`** (ligada no `base/`): configurar o HC-05/HC-06 do slot da v0.4 pela USB,
+5. **`BT_AT_CONFIG`** (ligada no `base/`): configurar o HC-05/HC-06 do slot da v0.4 ou v0.3 pela USB,
    sem conversor USB-serial — tela de firmware do efi, seção "Bluetooth do slot"
    (`js/btConfig.js`). No slot J2 da v0.4.4d o módulo fica na **Serial0** (TXD→D0, RXD←D1 por
-   divisor) e o EN/KEY do HC-05 no **D3**. Comando novo **`'Y'`** (protocolo novo, envelope com
+   divisor) e o EN/KEY do HC-05 no **D3**; na v0.3.7 é igual, mas o RXD vai direto no D1 (sem divisor) e o
+   KEY no **D15** (RX da Serial3). O firmware escolhe pelo layout de placa da tune. Comando novo **`'Y'`** (protocolo novo, envelope com
    CRC): uma troca AT por comando — põe a Serial0 na velocidade pedida, sobe o KEY se pedido,
    manda o texto, junta a resposta (até o tempo máximo ou 150 ms de silêncio) e volta a 115200.
    Formato e códigos de status no cabeçalho de `speeduino/bt_at.h`. Quem decide o que mandar
    (detecção HC-05 × HC-06, sequência, CR/LF ou não) é o navegador, então módulo novo não exige
    firmware novo. Recusa com motor girando (bloqueia o laço por até ~6 s), se o comando não veio
-   pela Serial0, com tooth/composite logger ligado, e mexer no KEY só na v0.4 (`pinMapping` 3)
-   com o D3 livre (sem VVT2). Durante a troca o que vai pro módulo também chega no PC como lixo;
+   pela Serial0, com tooth/composite logger ligado, e só mexe no KEY com o pino livre: v0.4 (`pinMapping` 3)
+   sem VVT2; v0.3 (`pinMapping` 2) com a Serial3 desligada e o D15 fora de uso na tune. Durante a troca o que vai pro módulo também chega no PC como lixo;
    o navegador acha o quadro da resposta pelo CRC. A implementação fica **no próprio `bt_at.h`**,
    incluído só pelo `comms.cpp`: um `.cpp` a mais, mesmo vazio, muda o `.hex` (ordem da ligação
    com LTO). Sem a opção o `.hex` é byte a byte o mesmo; com ela, +2,5 KB de flash e +20 B de RAM.
