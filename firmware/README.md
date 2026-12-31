@@ -214,6 +214,14 @@ mudado pelo TunerStudio.
    Teste do parse no PC: `rcaldas/test/bt_at_test.cpp` (comando no cabeçalho). **Ainda sem teste
    na bancada** (mini AT do HC-05 com KEY alto, reset de volta ao modo de dados).
 
+6. **`BARO_KEEP_ON_RESTART`** (ligada no `base/`; sem efeito com sensor de baro externo): sem sensor
+   externo, o oficial lê o MAP no boot supondo o motor parado, usa como baro e grava na EEPROM. Se a
+   ECU reiniciar com o motor girando, o vácuo do coletor vira baro até o motor parar (Suprema 2.0,
+   30/12: 80 kPa no lugar de ~90). Com a opção, a leitura do boot é provisória: vale se for confirmada
+   com o motor parado ou se o 1º RPM for de partida (< *Cranking RPM*); se o 1º RPM já for de motor
+   funcionando, volta o último baro bom da EEPROM. Limite: esse último é o da última parada, não
+   acompanha a altitude da viagem. Teste: `test/test_sensors/test_baro_restart.cpp`.
+
 ### Testes unitários do oficial
 
 `test/test_fuel` (inclui os casos do patch 4) roda no simavr, no mesmo container da build:
